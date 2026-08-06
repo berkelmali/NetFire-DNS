@@ -1,0 +1,28 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyInstaller & Build artifacts
+build/
+*.spec
+!NetFire_DNS.spec
+
+# Persistent local backup and bin directories generated at runtime
+*.log
+*.tmp
+original_dns_backup.json
+
+# Environment
+.env
+.venv
+env/
+venv/
+ENV/
+
+# IDE / Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
