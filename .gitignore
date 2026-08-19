@@ -26,3 +26,15 @@ ENV/
 *.swp
 *.swo
 
+# Runtime state & personal artifacts (never commit these)
+config.json
+original_dns_backup.json
+*dns_backup*.json
+NetFireDNS/
+bin/
+assets/goodbyedpi/
+assets/windivert/*.zip
+*.pcap
+*.pcapng
+diagnostic_*.txt
+system_log_*.txt
