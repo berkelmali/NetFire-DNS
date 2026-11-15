@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.6 — Contributor Test Suite: DNS Backup & Restore Lifecycle Tester
+NetFire DNS v3.7 — Contributor Test Suite: DNS Backup & Restore Lifecycle Tester
 Verifies that original DNS backup is saved correctly and restored 100% on app close/restore.
 Run: python tests/test_dns_restore_lifecycle.py
 """

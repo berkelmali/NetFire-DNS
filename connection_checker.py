@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.6 — Target Connectivity & Voice Region Checker
+NetFire DNS v3.7 — Target Connectivity & Voice Region Checker
 Provides TCP-based latency tests to Target API endpoints and voice server regions.
 Uses Target Voice Anycast endpoints & fallback IPs for 100% reliable latency measurement.
 """
