@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.7 — Network Memory
+NetFire DNS v3.8 — Network Memory
 Remembers which settings measurably worked on each network, so the next
 connection on that network starts on the right channel and profile instead of
 walking the whole strategy ladder again.

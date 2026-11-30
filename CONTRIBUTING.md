@@ -16,7 +16,7 @@ Projemize katkıda bulunmak istediğiniz için teşekkür ederiz! **NetFire DNS*
 Projeye katkıda bulunurken sistem bağlantı durumunu ve ses bölgesi ping matrisini test etmek için `tests/test_connection.py` teşhis aracını kullanabilirsiniz:
 
 ```bash
-# Sistem, İSS, Hedef uç noktaları ve Ses Bölgesi Ping Matrisini test etmek için:
+# Sistem, İSS, hedef uç noktalar ve Ses Bölgesi Ping Matrisini test etmek için:
 python tests/test_connection.py
 ```
 

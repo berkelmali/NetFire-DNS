@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.7 — Native DPI Engine Test Suite
+NetFire DNS v3.8 — Native DPI Engine Test Suite
 Validates the packet surgery (parsing, SNI extraction, splitting, rebuilding)
 with synthetic packets. Needs no Administrator rights and touches no traffic.
 
@@ -70,7 +70,7 @@ def build_ipv6_tcp(payload: bytes, seq: int = 2000) -> bytes:
 
 def build_http_request(host: str = "discord.com") -> bytes:
     return (f"GET /api/v9/gateway HTTP/1.1\r\nHost: {host}\r\n"
-            f"User-Agent: Target/1.0\r\nAccept: */*\r\n\r\n").encode()
+            f"User-Agent: Client/1.0\r\nAccept: */*\r\n\r\n").encode()
 
 
 # ─── Assertions ──────────────────────────────────────────────────────────────────
@@ -212,10 +212,10 @@ def test_engine_config():
         "superonline", "ttnet", "vodafone", "general", "targets_only"})
 
     targets_only = dpi_engine.PRESETS["targets_only"]
-    check("target preset matches subdomain", targets_only.matches_host("gateway.discord.gg"))
-    check("target preset matches apex", targets_only.matches_host("discord.com"))
-    check("target preset skips others", not targets_only.matches_host("example.com"))
-    check("target preset skips lookalikes", not targets_only.matches_host("notdiscord.com"))
+    check("targets preset matches subdomain", targets_only.matches_host("gateway.discord.gg"))
+    check("targets preset matches apex", targets_only.matches_host("discord.com"))
+    check("targets preset skips others", not targets_only.matches_host("example.com"))
+    check("targets preset skips lookalikes", not targets_only.matches_host("notdiscord.com"))
     check("open preset matches everything", dpi_engine.PRESETS["general"].matches_host("example.com"))
 
     engine = dpi_engine.NativeDpiEngine(dpi_engine.PRESETS["general"])
@@ -501,7 +501,7 @@ def test_http_tricks_and_blacklist():
     decoy_host = dp.extract_sni(decoy)
     check("sahte ClientHello ayrıştırılabilir kalıyor", decoy_host is not None)
     check("sahte alan adı gerçek olanı gizliyor",
-          decoy_host and "target" not in decoy_host[0])
+          decoy_host and decoy_host[0] != "gateway.discord.gg")
 
     # Blacklist file support (GoodbyeDPI's --blacklist)
     import tempfile
@@ -745,14 +745,14 @@ def test_settings_and_failover():
     check("'targets_only' otomatik taramada yok",
           "targets_only" not in dpi_engine.AGGRESSION_LADDER)
     check("'targets_only' profili tanımlı", "targets_only" in dpi_engine.PRESETS)
-    check("'targets_only' yalnızca Hedef'a dokunur",
+    check("'targets_only' yalnızca hedef sitelere dokunur",
           dpi_engine.PRESETS["targets_only"].matches_host("gateway.discord.gg")
           and not dpi_engine.PRESETS["targets_only"].matches_host("google.com"))
 
 
 def run_tests():
     print("=" * 62)
-    print("  NETFIRE DNS v3.7 -- NATIVE DPI ENGINE TEST SUITE")
+    print("  NETFIRE DNS v3.8 -- NATIVE DPI ENGINE TEST SUITE")
     print("=" * 62)
 
     test_parsing()

@@ -1,6 +1,6 @@
 """
-NetFire DNS v3.7 — Premium GUI
-CustomTkinter dark-mode interface with Target-native design language.
+NetFire DNS v3.8 — Premium GUI
+CustomTkinter dark-mode interface.
 Features: DNS preset switcher, Voice Region Ping Matrix, Heartbeat Guard,
           System Tray minimization, auto DNS restore on exit.
 """
@@ -63,7 +63,7 @@ import webbrowser
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
 
-# Premium dark palette — inspired by Target's native dark theme
+# Premium dark palette — fire accent
 BG           = "#0E0F13"     # App background
 PANEL        = "#141620"     # Card background
 PANEL_HOVER  = "#1A1D2B"     # Card hover
@@ -71,7 +71,7 @@ SURFACE      = "#1C1F2E"     # Elevated surface (inputs, inner cards)
 BORDER       = "#262A3A"     # Subtle borders
 BORDER_GLOW  = "#3B3F54"     # Lighter border for focus
 
-ACCENT      = "#E8590C"     # Target Accent primary
+ACCENT      = "#E8590C"     # Fire orange primary
 ACCENT_DIM  = "#B9460A"     # Accent dimmed/hover
 ACCENT_GLOW = "#FF8A4C"     # Accent glow/light
 ACCENT_BG   = "#2A1409"     # Accent-tinted surface
@@ -114,7 +114,7 @@ FONT_BTN     = ("Segoe UI Variable", 14)            # Button text
 # ─── Tray Icon ────────────────────────────────────────────────────────────────────
 
 def _load_tray_icon(size: int = 128):
-    """Load App PNG for tray with high resolution, fallback to generated icon."""
+    """Load the app icon PNG for tray with high resolution, fallback to generated icon."""
     if os.path.exists(PNG_PATH):
         try:
             return Image.open(PNG_PATH).convert("RGBA").resize((size, size), Image.LANCZOS)
@@ -202,7 +202,7 @@ class NetFireDNSApp(ctk.CTk):
         # Tray
         self._tray_icon           = None
 
-        # App logo TkImage reference (keep alive to prevent GC)
+        # Header logo TkImage reference (keep alive to prevent GC)
         self._logo_image          = None
 
         # Build
@@ -278,7 +278,7 @@ class NetFireDNSApp(ctk.CTk):
         frame.grid(row=row, column=0, sticky="ew", padx=22, pady=(20, 8))
         frame.grid_columnconfigure(1, weight=1)
 
-        # App Logo (left side - Ultra-HD Lanczos Crisp CTkImage)
+        # App logo (left side - Ultra-HD Lanczos Crisp CTkImage)
         mini_logo_path = os.path.join(ASSETS_DIR, "app_logo_mini.png")
         if not os.path.exists(mini_logo_path):
             mini_logo_path = PNG_PATH
@@ -647,7 +647,7 @@ class NetFireDNSApp(ctk.CTk):
         )
         self.dns_timer_lbl.pack(anchor="w", pady=(4, 0))
 
-        # Target Card
+        # Target connection card
         self.disc_card = ctk.CTkFrame(frame, fg_color=PANEL, corner_radius=16,
                                        border_width=1, border_color=BORDER)
         self.disc_card.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
@@ -977,7 +977,7 @@ class NetFireDNSApp(ctk.CTk):
 
         self.voice_chk = ctk.CTkCheckBox(
             frame,
-            text="🎙 Sesli sohbet koruması (deneysel — Kanal 3, Hedef ses UDP)",
+            text="🎙 Sesli sohbet koruması (deneysel — Kanal 3, ses UDP)",
             variable=self.voice_var,
             command=self.toggle_voice,
             font=ctk.CTkFont(family="Segoe UI Variable", size=11),
@@ -1702,12 +1702,12 @@ class NetFireDNSApp(ctk.CTk):
         self._save_settings()
 
     def toggle_voice(self):
-        """Experimental Target voice (UDP) protection for Kanal 3."""
+        """Experimental voice chat (UDP) protection for Kanal 3."""
         enabled = bool(self.voice_var.get())
         dpi_engine.set_user_options(udp_voice=enabled)
         self._save_settings()
         if enabled:
-            self.log("🎙 Sesli sohbet koruması açık (deneysel) — Kanal 3'te Hedef ses "
+            self.log("🎙 Sesli sohbet koruması açık (deneysel) — Kanal 3'te ses "
                      "sunucularına giden ilk UDP paketlerinin önüne sahte paket eklenir.")
         else:
             self.log("🎙 Sesli sohbet koruması kapalı.")
@@ -2085,13 +2085,13 @@ class NetFireDNSApp(ctk.CTk):
             self.dns_title_lbl.configure(text="Özel DNS", text_color=GOLD)
             self.dns_desc_lbl.configure(text=v4[:35])
 
-        # Target card
+        # Target connection card
         if disc.get("accessible"):
             ping = disc.get("ping_ms", -1)
             self.disc_card.configure(fg_color="#0D1F15", border_color="#1A4D2E")
             self.disc_icon_lbl.configure(text="💬")
             self.disc_title_lbl.configure(text=f"Erişilebilir  ·  {ping}ms", text_color=GREEN)
-            self.disc_desc_lbl.configure(text="Hedef sunucularıyla bağlantı başarılı.")
+            self.disc_desc_lbl.configure(text="Hedef sunucularla bağlantı başarılı.")
             self.bar_led.configure(text_color=GREEN)
             disc_short = f"OK ({ping}ms)"
         else:
@@ -2103,7 +2103,7 @@ class NetFireDNSApp(ctk.CTk):
             disc_short = "Kapalı"
 
         self.bar_text.configure(
-            text=f"{preset}  ·  Target {disc_short}  ·  {self.selected_adapter}  ·  {self._engine_summary()}  ·  {now}"
+            text=f"{preset}  ·  Hedef {disc_short}  ·  {self.selected_adapter}  ·  {self._engine_summary()}  ·  {now}"
         )
         self._sync_action_button()
 
@@ -2246,18 +2246,18 @@ class NetFireDNSApp(ctk.CTk):
             ("🆕 v3.7'de neler yeni?",
              "• Sıra Örtüşmesi profili: İlk TLS parçasının önüne sahte bir el sıkışma eklenir; DPI kutusu sahte alan "
              "adını okurken sunucu gerçeğini birleştirir. Durum takipli DPI'lara karşı yeni bir seçenek.\n\n"
-             "• 🎙 Sesli sohbet koruması (deneysel): Kanal 3'te Hedef ses sunucularına giden ilk UDP paketlerinin "
+             "• 🎙 Sesli sohbet koruması (deneysel): Kanal 3'te sesli sohbet sunucularına giden ilk UDP paketlerinin "
              "önüne sahte paketler eklenir. Sesli kanala bağlanamıyorsanız açın; varsayılan olarak kapalıdır.\n\n"
              "• 🧠 Ağ hafızası: Bir ağda doğrulanmış bağlantı kurulduğunda kanal ve profil o ağ için hatırlanır. Aynı "
              "ağa döndüğünüzde uygulama oradan başlar; elle yaptığınız seçimler her zaman önceliklidir.\n\n"
              "• 🕵 DNS sızıntı testi: Sorgularınızı gerçekte kimin yanıtladığını ve tarayıcılarınızın kendi şifreli "
              "DNS'ini kullanıp kullanmadığını gösterir.\n\n"
-             "• Hedef alan adı listesi 21 alan adına genişletildi (yalnızca Hedef profili için).\n\n"
+             "• Hedef alan adı listesi 21 alan adına genişletildi (yalnızca hedef siteler profili için).\n\n"
              "• Güncelleme bildirimi: Yeni sürüm yayınlandığında başlıkta bir düğme belirir. Uygulama kendiliğinden "
              "hiçbir şey indirmez."),
 
             ("🔌 'BAĞLAN' ve 'BAĞLANTIYI KES' tam olarak ne yapar?",
-             "BAĞLAN yalnızca ayar uygulamaz — uyguladıktan sonra Hedef sunucularına gerçek bir şifreli bağlantı açıp sınar. "
+             "BAĞLAN yalnızca ayar uygulamaz — uyguladıktan sonra hedef sunuculara gerçek bir şifreli bağlantı açıp sınar. "
              "Hâlâ engelliyse çalışan bir yöntem bulana kadar stratejileri tek tek dener ve ancak ölçtüğü bir başarıdan sonra "
              "'BAĞLI' der. Bulamazsa nedenini günlüğe yazar, butonu 'ENGEL AŞILAMADI' durumunda bırakır; size asla sahte bir "
              "'bağlandı' göstermez.\n\n"
@@ -2288,7 +2288,7 @@ class NetFireDNSApp(ctk.CTk):
              "seçer. Bir şey çalışmıyorsa ilk başvuracağınız düğme budur.\n\n"
              "• DPI Profili menüsü: 'Otomatik' bırakabilir ya da elle seçebilirsiniz. Türk Telekom / Avea hattında ölçümle "
              "doğrulanan yöntem 'Durum Takipli DPI' profilidir.\n\n"
-             "• Yalnızca Hedef'a dokunsun: %APPDATA%\\NetFireDNS\\blacklist.txt dosyasına satır satır alan adı yazarsanız "
+             "• Yalnızca belirli sitelere dokunsun: %APPDATA%\\NetFireDNS\\blacklist.txt dosyasına satır satır alan adı yazarsanız "
              "motor sadece onlara dokunur, diğer trafiğinize hiç karışmaz.\n\n"
              "• Otomatik toparlama: Bağlıyken İSS davranışını değiştirirse uygulama kendi kendine çalışan yeni bir strateji "
              "arar ve ona geçer; sizin bir şey yapmanız gerekmez.\n\n"
@@ -2315,8 +2315,8 @@ class NetFireDNSApp(ctk.CTk):
              "Geliştirici: Berk Elmalı (https://github.com/berkelmali/NetFire-DNS)\n"
              "Bu proje açık kaynak kodludur. Kodları kullanan veya yeniden dağıtan herkes geliştirici atıf şartını "
              "korumakla yükümlüdür.\n\n"
-             "İlham alınan açık kaynak projeler: GoodbyeDPI (ValdikSS, Apache-2.0), zapret (bol-van, MIT) ve "
-             "zapret (MIT). Bu projelerin kodu kullanılmamıştır; teknikler bağımsız olarak "
+             "İlham alınan açık kaynak projeler: GoodbyeDPI (ValdikSS, Apache-2.0) ve zapret (bol-van, MIT). "
+             "Bu projelerin kodu kullanılmamıştır; teknikler bağımsız olarak "
              "yeniden yazılmıştır.")
         ]
 
@@ -2440,7 +2440,7 @@ class NetFireDNSApp(ctk.CTk):
 
     def _explain_failure_if_needed(self, disc):
         """
-        When Target goes unreachable, say *why* instead of just showing a red
+        When the target goes unreachable, say *why* instead of just showing a red
         card. The check runs off the UI thread and only when the state actually
         changes, so a persistent outage does not spam the log every 30 seconds.
         """
@@ -2528,7 +2528,7 @@ class NetFireDNSApp(ctk.CTk):
         def fill_targets():
             box.delete("1.0", "end")
             listed = "\n".join(dpi_engine.PRESETS["targets_only"].hostnames)
-            box.insert("end", "# Yalnızca Hedef\n" + listed + "\n")
+            box.insert("end", "# Hedef alan adları\n" + listed + "\n")
 
         def save():
             try:

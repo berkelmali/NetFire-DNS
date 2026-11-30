@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.7 — Native DPI Bypass Engine
+NetFire DNS v3.8 — Native DPI Bypass Engine
 Our own packet-level bypass, replacing the external goodbyedpi.exe process.
 
 How it works
@@ -48,8 +48,8 @@ TCP_FILTER = (
 )
 QUIC_FILTER = "outbound and !loopback and !impostor and udp and udp.DstPort == 443"
 
-# Target voice and its STUN traffic. The port ranges are the ones the most
-# widely used Target bypass (zapret, MIT) targets in its own
+# Voice chat and its STUN traffic. The port ranges are the ones the most
+# widely used zapret configuration (MIT) targets in its own
 # strategy files: 50000-50100 for voice media, 19294-19344 for STUN/RTC.
 UDP_VOICE_FILTER = (
     "outbound and !loopback and !impostor and udp and udp.PayloadLength > 0 and ("
@@ -57,9 +57,9 @@ UDP_VOICE_FILTER = (
     "(udp.DstPort >= 19294 and udp.DstPort <= 19344))"
 )
 
-# Target's own domains. Taken from the same project's host list, then each one
+# The target service's own domains. Taken from the same project's host list, then each one
 # checked here before inclusion: it must resolve, and the certificate it serves
-# must name a Target domain. Three entries on that list failed — two no longer
+# must name a domain of the service. Three entries on that list failed — two no longer
 # resolve and one is not a real domain — and are left out. discordapp.net has no
 # apex record but serves media.discordapp.net, so it stays (matching is by suffix).
 TARGET_DOMAINS: Tuple[str, ...] = (
@@ -118,7 +118,7 @@ class DpiConfig:
     # for, so it only ever sees the real request; a DPI box that reassembles from
     # the earliest byte it saw reads the fake one first. 0 = off.
     seqovl: int = 0
-    # Target voice over UDP. Experimental: it cannot be verified without a live
+    # Voice chat over UDP. Experimental: it cannot be verified without a live
     # voice session on a line that blocks voice, so it stays off by default.
     udp_voice: bool = False
     udp_fake_repeats: int = 6      # decoys sent ahead of each early voice packet
@@ -176,7 +176,7 @@ PRESETS: Dict[str, DpiConfig] = {
     ),
     "targets_only": DpiConfig(
         name="Sadece Hedef Siteler",
-        description="Yalnızca Hedef alan adlarına dokunur, diğer trafiği hiç değiştirmez",
+        description="Yalnızca hedef alan adlarına dokunur, diğer trafiği hiç değiştirmez",
         split_position=2, split_at_sni=True, reverse_order=True,
         decoy=True, block_quic=False,
         hostnames=TARGET_DOMAINS,
@@ -213,13 +213,13 @@ PRESETS: Dict[str, DpiConfig] = {
     ),
     "seqovl": DpiConfig(
         name="Sıra Örtüşmesi",
-        # The primary TCP technique of zapret (MIT), the most
-        # widely used Target bypass: split after the first byte, with the first
+        # The primary TCP technique of the most widely used zapret configuration
+        # (MIT): split after the first byte, with the first
         # segment reaching 568 bytes back into a fake ClientHello. Implemented
         # here from the idea, not copied — the overlap pattern is generated at
         # runtime from this machine's own TLS stack.
         description="Sıra örtüşmesi: ilk parça sahte bir ClientHello'nun üstüne biner — "
-                    "en yaygın Hedef aracının ana tekniği",
+                    "en yaygın zapret yapılandırmasının ana tekniği",
         split_position=1, split_at_sni=False, reverse_order=False,
         decoy=False, seqovl=568, block_rst=True, block_quic=True,
     ),
@@ -623,7 +623,7 @@ class NativeDpiEngine:
         handle.send(packet, addr)
 
     def _run_udp(self) -> None:
-        """Watch the first packets of each Target voice flow."""
+        """Watch the first packets of each voice flow."""
         handle = self._udp_handle
         if handle is None:
             return
@@ -655,7 +655,7 @@ class NativeDpiEngine:
         Put decoys ahead of the opening packets of a voice flow.
 
         A DPI box classifies a UDP flow from its first few datagrams. Sending a
-        burst of decoys before them — the approach zapret uses
+        burst of decoys before them — the approach the zapret configurations use
         for exactly these ports — gives the classifier something else to look
         at. Only the first `udp_cutoff` packets of a flow are touched, so an
         established call pays nothing. Decoys a voice server receives are just

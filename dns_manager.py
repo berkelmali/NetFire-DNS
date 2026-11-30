@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.7 — DNS Manager
+NetFire DNS v3.8 — DNS Manager
 Handles DNS read/write via PowerShell (primary) with netsh fallback.
 Includes DoH (DNS-over-HTTPS) encryption, socket optimization, and multi-preset management.
 All subprocess calls use CREATE_NO_WINDOW to prevent console flicker.

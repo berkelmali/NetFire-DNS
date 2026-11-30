@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.7 — PyInstaller Build Script
+NetFire DNS v3.8 — PyInstaller Build Script
 Produces a single-file, windowless, UAC-elevated Windows executable.
 Run: python build_exe.py
 """
@@ -15,7 +15,7 @@ BUILD_DIR = "./build"
 
 def build():
     print("=" * 55)
-    print("  NetFire DNS v3.7 -- PyInstaller Derleme Baslatiliyor")
+    print("  NetFire DNS v3.8 -- PyInstaller Derleme Baslatiliyor")
     print("=" * 55)
 
     # Clean up old exes and spec files to keep a single application

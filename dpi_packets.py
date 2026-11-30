@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.7 — Packet Surgery Toolkit
+NetFire DNS v3.8 — Packet Surgery Toolkit
 Pure, side-effect-free parsing and rebuilding of IPv4/IPv6 + TCP packets, TLS
 ClientHello (SNI) and HTTP request headers.
 

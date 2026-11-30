@@ -1,7 +1,7 @@
 """
-NetFire DNS v3.7 — Target Connectivity & Voice Region Checker
-Provides TCP-based latency tests to Target API endpoints and voice server regions.
-Uses Target Voice Anycast endpoints & fallback IPs for 100% reliable latency measurement.
+NetFire DNS v3.8 — Connectivity & Voice Region Checker
+Provides TCP-based latency tests to the target endpoints and voice server regions.
+Uses voice anycast endpoints & fallback IPs for reliable latency measurement.
 """
 
 import socket
@@ -18,7 +18,7 @@ TARGET_HOSTS = [
 ]
 
 # ─── Voice Region Endpoints (TCP:443 test proxy for WebRTC latency) ──────────────
-# Anycast Target Voice Endpoints & Cloudflare IPs
+# Anycast voice endpoints & Cloudflare IPs
 VOICE_REGIONS: Dict[str, List[str]] = {
     "🇳🇱 Rotterdam":   ["rotterdam.discord.gg", "rotterdam.discord.media", "162.159.128.233"],
     "🇩🇪 Frankfurt":   ["frankfurt.discord.gg", "frankfurt.discord.media", "162.159.129.232"],
@@ -38,7 +38,7 @@ VOICE_REGION_PORT = 443
 
 def check_target_connection(timeout: float = 3.0) -> dict:
     """
-    Test TCP connectivity and measure average latency to Target endpoints.
+    Test TCP connectivity and measure average latency to the target endpoints.
 
     Returns:
         dict with keys:
@@ -67,9 +67,9 @@ def check_target_connection(timeout: float = 3.0) -> dict:
     avg_ping   = int(total_time / successful) if successful > 0 else -1
 
     if accessible:
-        details = f"Target Baglantisi OK ({successful}/{len(TARGET_HOSTS)}) - Ort. {avg_ping} ms"
+        details = f"Baglanti OK ({successful}/{len(TARGET_HOSTS)}) - Ort. {avg_ping} ms"
     else:
-        details = "Target Sunucularina Erisilemiyor (DNS veya ISS Engeli)"
+        details = "Hedef Sunuculara Erisilemiyor (DNS veya ISS Engeli)"
 
     return {
         "accessible":   accessible,
@@ -116,7 +116,7 @@ def _ping_region(label: str, targets: Any, port: int, timeout: float, results: d
 
 def check_voice_regions(timeout: float = 3.0) -> dict[str, dict]:
     """
-    Concurrently TCP-ping all Target voice server regions.
+    Concurrently TCP-ping all voice server regions.
 
     Returns:
         dict mapping region_label -> {'ms': int, 'ok': bool}
@@ -157,7 +157,7 @@ def ping_color(ms: int) -> str:
     return "#F87171"       # Red   — poor
 
 if __name__ == "__main__":
-    print("=== Target Connection Test ===")
+    print("=== Connection Test ===")
     res = check_target_connection()
     print(res["details"])
     for r in res["host_results"]:
