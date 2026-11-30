@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.8 — Native DPI Bypass Engine
+NetFire DNS v3.9 — Native DPI Bypass Engine
 Our own packet-level bypass, replacing the external goodbyedpi.exe process.
 
 How it works

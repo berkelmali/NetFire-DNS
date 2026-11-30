@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ NetFire DNS v3.8 — Smart ISP & DPI Bypass Suite
+# ⚡ NetFire DNS v3.9 — Smart ISP & DPI Bypass Suite
 
 **Türkiye İSS Engellerini (Superonline, Türk Telekom, Vodafone, TürkNet) ve Erişim Kısıtlamalarını Aşmak İçin Geliştirilmiş Akıllı Arayüz & Tünelleme Yazılımı**
 
@@ -16,7 +16,7 @@
 
 ## 📌 Hakkında
 
-**NetFire DNS v3.8**, Türkiye'deki internet servis sağlayıcılarının (İSS) çeşitli platformlara uyguladığı **DNS Hijacking**, **SNI Blocking** ve **DPI (Derin Paket İnceleme)** engellerini tek tıkla aşmak için tasarlanmış gelişmiş bir açık kaynaklı Windows uygulamasıdır.
+**NetFire DNS v3.9**, Türkiye'deki internet servis sağlayıcılarının (İSS) çeşitli platformlara uyguladığı **DNS Hijacking**, **SNI Blocking** ve **DPI (Derin Paket İnceleme)** engellerini tek tıkla aşmak için tasarlanmış gelişmiş bir açık kaynaklı Windows uygulamasıdır.
 
 Uygulama; **TürkNet** kullanıcılarından **Superonline Fiber** ve **Türk Telekom** altyapısındaki ağır engellemelere kadar tüm senaryolarda bağlantınızı otomatik tespit eder ve en uygun bypass kanalını sunar.
 
@@ -62,6 +62,16 @@ Uygulama; **TürkNet** kullanıcılarından **Superonline Fiber** ve **Türk Tel
 ### 🛡 9. Otomatik TTL & RST Koruması
 - Gelen SYN-ACK paketinin TTL'inden sunucunun kaç sekme uzakta olduğu öğrenilir; sahte paket **İSS'nin DPI kutusunu geçip sunucuya varmadan** ölecek şekilde ayarlanır.
 - DPI'ın bağlantıyı öldürmek için ürettiği sahte RST paketleri düşürülür — yalnızca motorun dokunduğu akışlar için ve yalnızca birkaç saniyelik pencerede, böylece sunucunun gerçek RST'si engellenmez.
+
+---
+
+## 🔥 v3.9: Ateş Teması
+
+- **Yeni logo:** Kıvılcımlar saçan, çok dilli bir alev. Uygulama simgesi ile pencere başlığındaki logo aynı çiziciden (`fire_fx.py`) üretilir; simgeleri yeniden üretmek için `python fire_fx.py` yeterlidir.
+- **Canlı başlık:** Başlıktaki alev hafifçe titrer; başlığın alt kenarında yükselen kıvılcımlar bağlantı durumunu yansıtır: boştayken sakin, bağlanırken hızlı ve sarı, bağlıyken canlı, sorun olduğunda kırmızı.
+- **Kor gibi parlayan düğme:** Bağlıyken "Bağlantıyı Kes" düğmesi yavaşça nefes alır gibi parlar, bağlanırken titrer.
+- **Sıcak renk paleti:** Arka planlar sıcak kömür tonlarında, vurgular turuncu ve kehribar renginde.
+- **Hafif:** Efektler tek çekirdeğin yaklaşık %4-7'sini kullanır. Pencere tepsideyken durur, Windows'ta "animasyonları göster" kapalıysa hiç çalışmaz.
 
 ---
 
@@ -355,6 +365,7 @@ NetFire-DNS/
 ├── network_memory.py    # Ağ başına doğrulanmış ayar hafızası (yalnızca yerel)
 ├── updater.py           # GitHub sürüm denetimi (indirme yapmaz)
 ├── version.py           # Sürüm bilgisi için tek kaynak
+├── fire_fx.py           # Alev logosu çizici, kıvılcım şeridi ve ateş efektleri
 ├── connection_checker.py   # Hedef bağlantı & ses bölgesi ping ölçüm modülü
 ├── heartbeat_guard.py   # Kesintisiz bağlantı bekçi daemoni (Smart Failover)
 ├── dns_benchmark.py     # Multi-DNS ping & gecikme kıyaslama motoru

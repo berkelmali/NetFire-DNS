@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.8 — DPI Bypass Facade & ISP Auto-Detector
+NetFire DNS v3.9 — DPI Bypass Facade & ISP Auto-Detector
 
 The bypass itself is now ours: dpi_engine.py drives WinDivert directly, so no
 external goodbyedpi.exe process is downloaded or launched in the normal path.

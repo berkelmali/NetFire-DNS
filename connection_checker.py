@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.8 — Connectivity & Voice Region Checker
+NetFire DNS v3.9 — Connectivity & Voice Region Checker
 Provides TCP-based latency tests to the target endpoints and voice server regions.
 Uses voice anycast endpoints & fallback IPs for reliable latency measurement.
 """

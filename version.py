@@ -8,8 +8,8 @@ Everything now reads it from here.
 """
 
 APP_NAME = "NetFire DNS"
-APP_VERSION = "3.8.0"
-APP_TITLE = f"{APP_NAME} v{APP_VERSION.rsplit('.', 1)[0]}"   # "NetFire DNS v3.8"
+APP_VERSION = "3.9.0"
+APP_TITLE = f"{APP_NAME} v{APP_VERSION.rsplit('.', 1)[0]}"   # "NetFire DNS v3.9"
 
 # Public repository the update checker and the guide point at
 REPO_SLUG = "berkelmali/NetFire-DNS"

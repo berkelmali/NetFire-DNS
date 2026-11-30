@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.8 — Wire Proof (no Administrator needed)
+NetFire DNS v3.9 — Wire Proof (no Administrator needed)
 Answers one question: what *actually* leaves this machine when the engine
 touches a connection?
 
