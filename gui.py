@@ -246,17 +246,30 @@ class NetFireDNSApp(ctk.CTk):
         while the window is hidden in the tray, so it costs nothing there.
         """
         self._fx_frames = []
+        self._fx_pending_frames = None
         self._fx_tick_no = 0
+        self._fx_btn_hover = False
         if not fire_fx.animations_enabled():
             return
 
+        # The frames are rendered off the UI thread and only *stored* there; the
+        # animation timer picks them up on the UI thread. Handing them over with
+        # after() from the worker silently failed whenever rendering finished
+        # before the Tk main loop had started, leaving the logo frozen.
         def render():
             try:
-                frames = fire_fx.flame_frames(168, 16)
+                self._fx_pending_frames = fire_fx.flame_frames(168, 16)
             except Exception:
-                return
-            self._ui(self._install_logo_frames, frames)
+                pass
         threading.Thread(target=render, daemon=True).start()
+
+        # Let the hover colour win over the glow while the pointer is on the button
+        def hover(on):
+            self._fx_btn_hover = on
+        for widget in (self.action_btn._canvas, self.action_btn._text_label, self.action_btn._image_label):
+            if widget is not None:
+                widget.bind("<Enter>", lambda e: hover(True), add="+")
+                widget.bind("<Leave>", lambda e: hover(False), add="+")
         self.after(self.FX_INTERVAL_MS, self._fx_tick)
 
     def _install_logo_frames(self, frames):
@@ -292,6 +305,9 @@ class NetFireDNSApp(ctk.CTk):
 
         self._fx_tick_no += 1
         n = self._fx_tick_no
+        if self._fx_pending_frames is not None:
+            frames, self._fx_pending_frames = self._fx_pending_frames, None
+            self._install_logo_frames(frames)
         try:
             self.ember_strip.step()
         except Exception:
@@ -319,7 +335,7 @@ class NetFireDNSApp(ctk.CTk):
                     pass
             elif self.connection_state in ("connecting", "disconnecting"):
                 colour = fire_fx.blend(GOLD, "#FFD36B", (math.sin(phase * 9) + 1) / 2 * 0.8)
-            if colour:
+            if colour and not self._fx_btn_hover:
                 # Recolour the button's own canvas shapes; configure(fg_color=)
                 # makes CustomTkinter rebuild the whole button (~11 ms a frame).
                 # The real colour is restored by the state machine and on hover.
