@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.8 — Entry Point
+NetFire DNS v3.9 — Entry Point
 Auto-elevates to Administrator via UAC if required, then launches the GUI.
 """
 

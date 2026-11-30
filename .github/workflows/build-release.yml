@@ -21,6 +21,15 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      - name: Check tag matches the app version
+        run: |
+          $appVersion = python -c "import version; print(version.APP_VERSION)"
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          if ($appVersion -ne $tag) {
+            Write-Error "Tag $tag does not match APP_VERSION $appVersion in version.py"
+            exit 1
+          }
+
       - name: Install dependencies
         run: pip install -r requirements.txt
 

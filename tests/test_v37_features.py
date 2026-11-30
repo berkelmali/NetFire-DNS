@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.8 — Feature Test Suite
+NetFire DNS v3.9 — Feature Test Suite
 Covers what v3.7 added: the sequence-overlap strategy, voice (UDP) decoys,
 the extended target domain list, user options over presets, network memory,
 the DNS leak test / browser secure-DNS parsing and the update checker.

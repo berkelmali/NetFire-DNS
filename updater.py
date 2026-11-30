@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.8 — Update Checker
+NetFire DNS v3.9 — Update Checker
 Asks GitHub whether a newer release has been published. It never downloads or
 runs anything: when an update exists the interface only offers to open the
 release page, and the user installs it themselves.

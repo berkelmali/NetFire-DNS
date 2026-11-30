@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.8 — Premium GUI
+NetFire DNS v3.9 — Premium GUI
 CustomTkinter dark-mode interface.
 Features: DNS preset switcher, Voice Region Ping Matrix, Heartbeat Guard,
           System Tray minimization, auto DNS restore on exit.
@@ -9,6 +9,7 @@ import customtkinter as ctk
 import tkinter as tk
 from tkinter import messagebox
 import threading
+import math
 import dataclasses
 import re
 import datetime
@@ -56,6 +57,7 @@ import strategy_finder
 import leak_test
 import network_memory
 import updater
+import fire_fx
 import webbrowser
 
 # ─── Theme ────────────────────────────────────────────────────────────────────────
@@ -64,20 +66,20 @@ ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
 
 # Premium dark palette — fire accent
-BG           = "#0E0F13"     # App background
-PANEL        = "#141620"     # Card background
-PANEL_HOVER  = "#1A1D2B"     # Card hover
-SURFACE      = "#1C1F2E"     # Elevated surface (inputs, inner cards)
-BORDER       = "#262A3A"     # Subtle borders
-BORDER_GLOW  = "#3B3F54"     # Lighter border for focus
+BG           = "#100C0B"     # App background
+PANEL        = "#18120F"     # Card background
+PANEL_HOVER  = "#211813"     # Card hover
+SURFACE      = "#241A15"     # Elevated surface (inputs, inner cards)
+BORDER       = "#35251C"     # Subtle borders
+BORDER_GLOW  = "#4E3527"     # Lighter border for focus
 
 ACCENT      = "#E8590C"     # Fire orange primary
 ACCENT_DIM  = "#B9460A"     # Accent dimmed/hover
 ACCENT_GLOW = "#FF8A4C"     # Accent glow/light
 ACCENT_BG   = "#2A1409"     # Accent-tinted surface
 
-CYAN         = "#00D4FF"     # Neon accent (console, highlights)
-CYAN_DIM     = "#0099BB"     # Cyan hover
+EMBER        = "#FFB55C"     # Ember accent (console, highlights)
+EMBER_DIM    = "#D98B32"     # Ember hover
 
 GREEN        = "#23A55A"     # Success / active
 GREEN_DIM    = "#1A7D42"     # Green hover
@@ -92,12 +94,12 @@ GOLD_BG      = "#2A2008"     # Gold tinted
 PURPLE       = "#A78BFA"     # Quad9 accent
 PURPLE_BG    = "#1A1230"     # Purple tinted
 
-TEXT         = "#F2F3F5"     # Primary text (bright white)
-TEXT_DIM     = "#B5BAC1"     # Secondary text
-TEXT_MUTED   = "#6D6F78"     # Tertiary/muted text
-TEXT_FAINT   = "#404249"     # Very muted (borders in text form)
+TEXT         = "#F7F0EA"     # Primary text (bright white)
+TEXT_DIM     = "#CDBFB4"     # Secondary text
+TEXT_MUTED   = "#968679"     # Tertiary/muted text
+TEXT_FAINT   = "#54463D"     # Very muted (borders in text form)
 
-CONSOLE_BG   = "#020409"     # Console background
+CONSOLE_BG   = "#0A0605"     # Console background
 
 # Typography
 FONT_TITLE   = ("Segoe UI Variable Display", 28)  # Hero title
@@ -229,6 +231,108 @@ class NetFireDNSApp(ctk.CTk):
         # Start tray icon immediately so it's always visible in the system tray
         self._start_persistent_tray()
 
+        # Fire effects: animated logo, embers, glowing connect button
+        self._start_fire_fx()
+
+    # ═══════════════════════════════════════════════════════════════════════════════
+    #  FIRE EFFECTS
+    # ═══════════════════════════════════════════════════════════════════════════════
+
+    FX_INTERVAL_MS = 45
+
+    def _start_fire_fx(self):
+        """
+        Cosmetic only. Honours Windows' 'show animations' setting and idles
+        while the window is hidden in the tray, so it costs nothing there.
+        """
+        self._fx_frames = []
+        self._fx_tick_no = 0
+        if not fire_fx.animations_enabled():
+            return
+
+        def render():
+            try:
+                frames = fire_fx.flame_frames(168, 16)
+            except Exception:
+                return
+            self._ui(self._install_logo_frames, frames)
+        threading.Thread(target=render, daemon=True).start()
+        self.after(self.FX_INTERVAL_MS, self._fx_tick)
+
+    def _install_logo_frames(self, frames):
+        """
+        Pre-scale the frames to the screen's DPI and hand them to the label's
+        underlying Tk widget. Swapping a CTkImage made CustomTkinter redraw the
+        whole label every frame, which alone cost ~14% of a CPU core.
+        """
+        from PIL import ImageTk
+        label = getattr(self, "_logo_lbl", None)
+        inner = getattr(label, "_label", None)
+        if inner is None:
+            return
+        try:
+            scale = ctk.ScalingTracker.get_widget_scaling(label)
+        except Exception:
+            scale = 1.0
+        px = max(16, round(56 * scale))
+        self._fx_inner_label = inner
+        self._fx_frames = [ImageTk.PhotoImage(f.resize((px, px), Image.Resampling.LANCZOS))
+                           for f in frames]
+
+    def _fx_tick(self):
+        if not self._alive():
+            return
+        try:
+            visible = self.state() not in ("withdrawn", "iconic")
+        except Exception:
+            visible = False
+        if not visible:
+            self.after(600, self._fx_tick)
+            return
+
+        self._fx_tick_no += 1
+        n = self._fx_tick_no
+        try:
+            self.ember_strip.step()
+        except Exception:
+            pass
+
+        # Flickering logo: a new frame every third tick (~7 fps is plenty for fire)
+        if self._fx_frames and n % 3 == 0:
+            frame = self._fx_frames[(n // 3) % len(self._fx_frames)]
+            try:
+                self._fx_inner_label.configure(image=frame)
+            except Exception:
+                self._fx_frames = []
+
+        # The action button glows like an ember while connected and flickers
+        # while a connection is being made or taken down (~5 updates a second)
+        if n % 4 == 0:
+            phase = n * self.FX_INTERVAL_MS / 1000.0
+            colour = None
+            if self.connection_state == "connected":
+                colour = fire_fx.blend(RED, "#FF6A3D", (math.sin(phase * 2.4) + 1) / 2 * 0.65)
+                led = fire_fx.blend(GREEN, "#7CF2A8", (math.sin(phase * 2.4) + 1) / 2)
+                try:
+                    self.conn_led.configure(text_color=led)
+                except Exception:
+                    pass
+            elif self.connection_state in ("connecting", "disconnecting"):
+                colour = fire_fx.blend(GOLD, "#FFD36B", (math.sin(phase * 9) + 1) / 2 * 0.8)
+            if colour:
+                # Recolour the button's own canvas shapes; configure(fg_color=)
+                # makes CustomTkinter rebuild the whole button (~11 ms a frame).
+                # The real colour is restored by the state machine and on hover.
+                try:
+                    self.action_btn._canvas.itemconfigure("inner_parts", fill=colour)
+                    for label in (self.action_btn._text_label, self.action_btn._image_label):
+                        if label is not None:
+                            label.configure(bg=colour)
+                except Exception:
+                    pass
+
+        self.after(self.FX_INTERVAL_MS, self._fx_tick)
+
     # ═══════════════════════════════════════════════════════════════════════════════
     #  UI BUILD
     # ═══════════════════════════════════════════════════════════════════════════════
@@ -291,8 +395,9 @@ class NetFireDNSApp(ctk.CTk):
                 hd_img = orig_img.resize((168, 168), Image.Resampling.LANCZOS)
                 self._logo_image = ctk.CTkImage(light_image=hd_img, dark_image=hd_img, size=(56, 56))
                 logo_lbl = ctk.CTkLabel(frame, image=self._logo_image, text="", cursor="hand2")
-                logo_lbl.grid(row=0, column=0, rowspan=2, padx=(22, 12), pady=16, sticky="w")
+                logo_lbl.grid(row=0, column=0, rowspan=2, padx=(22, 12), pady=(16, 4), sticky="w")
                 logo_lbl.bind("<Button-1>", lambda e: self.show_info_dialog())
+                self._logo_lbl = logo_lbl
             except Exception:
                 pass
 
@@ -300,11 +405,10 @@ class NetFireDNSApp(ctk.CTk):
         title_frame = ctk.CTkFrame(frame, fg_color="transparent")
         title_frame.grid(row=0, column=1, sticky="sw", padx=0, pady=(20, 0))
 
-        ctk.CTkLabel(
-            title_frame, text="NetFire DNS",
-            font=ctk.CTkFont(family="Segoe UI Variable Display", size=28, weight="bold"),
-            text_color=TEXT
-        ).pack(side="left")
+        title_font = ctk.CTkFont(family="Segoe UI Variable Display", size=28, weight="bold")
+        for part, colour in (("Net", TEXT), ("Fire", ACCENT_GLOW), (" DNS", TEXT)):
+            ctk.CTkLabel(title_frame, text=part, font=title_font,
+                         text_color=colour).pack(side="left")
 
         version_badge = ctk.CTkLabel(
             title_frame, text=f"v{version.APP_VERSION.rsplit('.', 1)[0]}",
@@ -317,7 +421,7 @@ class NetFireDNSApp(ctk.CTk):
         info_btn = ctk.CTkButton(
             title_frame, text="ℹ  Bilgi & Rehber",
             font=ctk.CTkFont(family="Segoe UI Variable", size=11, weight="bold"),
-            fg_color=SURFACE, hover_color=BORDER, text_color=CYAN,
+            fg_color=SURFACE, hover_color=BORDER, text_color=EMBER,
             height=26, corner_radius=6, border_width=1, border_color="#2A3048",
             command=self.show_info_dialog
         )
@@ -337,7 +441,16 @@ class NetFireDNSApp(ctk.CTk):
             frame, text="Smart Failover  ·  System Tray  ·  TürkNet & ISS Bypass",
             font=ctk.CTkFont(family="Segoe UI Variable", size=11),
             text_color=TEXT_MUTED
-        ).grid(row=1, column=1, sticky="nw", padx=0, pady=(0, 18))
+        ).grid(row=1, column=1, sticky="nw", padx=0, pady=(0, 4))
+
+        # Rising embers along the bottom edge; their pace follows the connection
+        try:
+            fx_scale = ctk.ScalingTracker.get_window_scaling(self)
+        except Exception:
+            fx_scale = 1.0
+        self.ember_strip = fire_fx.EmberStrip(frame, bg=PANEL, height=round(26 * fx_scale),
+                                              scale=fx_scale)
+        self.ember_strip.grid(row=2, column=0, columnspan=3, sticky="ew", padx=18, pady=(0, 12))
 
         # Admin badge (right)
         if self.is_admin_user:
@@ -386,7 +499,7 @@ class NetFireDNSApp(ctk.CTk):
             top_r,
             text="🌐 İSS: Algılanıyor...",
             font=ctk.CTkFont(family="Segoe UI Variable", size=11, weight="bold"),
-            text_color=CYAN, fg_color=SURFACE, corner_radius=8, padx=10, pady=2
+            text_color=EMBER, fg_color=SURFACE, corner_radius=8, padx=10, pady=2
         )
         self.isp_lbl.pack(side="right", anchor="e")
 
@@ -408,7 +521,7 @@ class NetFireDNSApp(ctk.CTk):
             ctk.CTkLabel(r, text=f"{label}:", font=ctk.CTkFont(family="Segoe UI Variable", size=11),
                         text_color=TEXT_MUTED).pack(side="left")
             ctk.CTkLabel(r, text=f"  {value}", font=ctk.CTkFont(family="Cascadia Code", size=11, weight="bold"),
-                        text_color=CYAN).pack(side="left")
+                        text_color=EMBER).pack(side="left")
 
         return row + 1
 
@@ -567,7 +680,7 @@ class NetFireDNSApp(ctk.CTk):
             return
         self.log(info.message)
         try:
-            self.update_btn.configure(text=f"⬆  {info.latest} hazır")
+            self.update_btn.configure(text=f"⬆ {info.latest}")
             self.update_btn.pack(side="left", padx=(10, 0), pady=(4, 0))
         except Exception:
             pass
@@ -643,7 +756,7 @@ class NetFireDNSApp(ctk.CTk):
         self.dns_timer_lbl = ctk.CTkLabel(
             inner_dns, text="⏱  Geçen Süre: --:--:--",
             font=ctk.CTkFont(family="Cascadia Code", size=11, weight="bold"),
-            text_color=CYAN
+            text_color=EMBER
         )
         self.dns_timer_lbl.pack(anchor="w", pady=(4, 0))
 
@@ -968,7 +1081,7 @@ class NetFireDNSApp(ctk.CTk):
             text="🔒 Şifreli DNS (yerel DoH çözümleyici — Windows 10/11)",
             variable=self.doh_enabled_var,
             font=ctk.CTkFont(family="Segoe UI Variable", size=11),
-            text_color=CYAN,
+            text_color=EMBER,
             fg_color=ACCENT, hover_color=ACCENT_DIM,
             checkmark_color="#FFF", border_color=BORDER,
             corner_radius=6
@@ -1202,7 +1315,7 @@ class NetFireDNSApp(ctk.CTk):
             btn_frame, text="🔬 Test & Kanıtla",
             font=ctk.CTkFont(family="Segoe UI Variable", size=11, weight="bold"),
             fg_color=SURFACE, hover_color=BORDER,
-            text_color=CYAN,
+            text_color=EMBER,
             height=26, width=120, corner_radius=6,
             command=self.open_diagnostics
         ).pack(side="left", padx=(0, 6))
@@ -1227,7 +1340,7 @@ class NetFireDNSApp(ctk.CTk):
 
         self.log_box = ctk.CTkTextbox(
             frame, height=180,
-            fg_color=CONSOLE_BG, text_color=CYAN,
+            fg_color=CONSOLE_BG, text_color=EMBER,
             font=ctk.CTkFont(family="Cascadia Code", size=11),
             corner_radius=10, border_width=1, border_color=BORDER
         )
@@ -1238,7 +1351,7 @@ class NetFireDNSApp(ctk.CTk):
     # ── STATUS BAR ─────────────────────────────────────────────────────────────────
 
     def _build_status_bar(self):
-        bar = ctk.CTkFrame(self, fg_color="#080A0F", corner_radius=0, height=40)
+        bar = ctk.CTkFrame(self, fg_color="#0C0908", corner_radius=0, height=40)
         bar.grid(row=1, column=0, sticky="ew")
         bar.grid_columnconfigure(1, weight=1)
         bar.grid_propagate(False)
@@ -1489,7 +1602,7 @@ class NetFireDNSApp(ctk.CTk):
             lbl = self._bench_widgets[name]["lbl"]
 
             if ok and ms > 0:
-                lbl.configure(text=f"{ms} ms", text_color=CYAN if name != fastest_name else GREEN)
+                lbl.configure(text=f"{ms} ms", text_color=EMBER if name != fastest_name else GREEN)
                 if name == fastest_name:
                     card.configure(fg_color="#0D1F15", border_color=GREEN)
                 else:
@@ -2024,6 +2137,10 @@ class NetFireDNSApp(ctk.CTk):
             self.conn_state_lbl.configure(text=label, text_color=label_colour)
             self.conn_led.configure(text_color=led_colour)
             self.conn_detail_lbl.configure(text=detail)
+            try:
+                self.ember_strip.set_mode(state)
+            except Exception:
+                pass
             self._refresh_tray_menu()
             self._refresh_tray_tooltip()
         self._ui(apply)
@@ -2065,7 +2182,7 @@ class NetFireDNSApp(ctk.CTk):
             self.dns_title_lbl.configure(text="Cloudflare DNS", text_color=GREEN)
             self.dns_desc_lbl.configure(text="1.1.1.1 · 1.0.0.1  (IPv4+IPv6)")
         elif dns.get("is_google"):
-            self.dns_card.configure(fg_color="#0D1428", border_color="#1A3060")
+            self.dns_card.configure(fg_color="#24140B", border_color="#5A2E12")
             self.dns_icon_lbl.configure(text="🔵")
             self.dns_title_lbl.configure(text="Google DNS", text_color="#60A5FA")
             self.dns_desc_lbl.configure(text="8.8.8.8 · 8.8.4.4  (IPv4+IPv6)")
@@ -2150,18 +2267,18 @@ class NetFireDNSApp(ctk.CTk):
             m_str = f"{mins:02d}"
             s_str = f"{secs:02d}"
 
-            self.lbl_hours.configure(text=h_str, text_color=CYAN)
-            self.lbl_mins.configure(text=m_str, text_color=CYAN)
-            self.lbl_secs.configure(text=s_str, text_color=CYAN)
+            self.lbl_hours.configure(text=h_str, text_color=EMBER)
+            self.lbl_mins.configure(text=m_str, text_color=EMBER)
+            self.lbl_secs.configure(text=s_str, text_color=EMBER)
 
             # Pulsing colon effect (blinks every second)
-            sep_color = CYAN if (elapsed % 2 == 0) else BORDER
+            sep_color = EMBER if (elapsed % 2 == 0) else BORDER
             self.lbl_sep1.configure(text_color=sep_color)
             self.lbl_sep2.configure(text_color=sep_color)
 
             self.dns_timer_lbl.configure(
                 text=f"⏱  Aktif Süre: {h_str}:{m_str}:{s_str}",
-                text_color=CYAN
+                text_color=EMBER
             )
 
             preset_name = self.dns_state.get("preset_name", "DNS") if self.dns_state else "DNS"
@@ -2205,7 +2322,7 @@ class NetFireDNSApp(ctk.CTk):
         dlg_w = 720
         dlg_h = int(min(700, (self.winfo_screenheight() / scaling) * 0.82))
         dialog.geometry(f"{dlg_w}x{dlg_h}")
-        dialog.configure(fg_color="#0F111A")
+        dialog.configure(fg_color="#100C0B")
         dialog.transient(self)
         dialog.grab_set()
 
@@ -2219,7 +2336,7 @@ class NetFireDNSApp(ctk.CTk):
             pass
 
         # Title bar header frame
-        hdr = ctk.CTkFrame(dialog, fg_color="#181B28", corner_radius=12)
+        hdr = ctk.CTkFrame(dialog, fg_color="#1E1612", corner_radius=12)
         hdr.pack(fill="x", padx=16, pady=(16, 8))
 
         ctk.CTkLabel(
@@ -2229,7 +2346,7 @@ class NetFireDNSApp(ctk.CTk):
         ).pack(side="left", padx=16, pady=12)
 
         # Scrollable Content Body
-        body = ctk.CTkScrollableFrame(dialog, fg_color="#121520", corner_radius=12)
+        body = ctk.CTkScrollableFrame(dialog, fg_color="#150F0D", corner_radius=12)
         body.pack(fill="both", expand=True, padx=16, pady=8)
 
         text_sections = [
@@ -2321,7 +2438,7 @@ class NetFireDNSApp(ctk.CTk):
         ]
 
         for title, desc in text_sections:
-            sec_frame = ctk.CTkFrame(body, fg_color="#1A1D2C", corner_radius=10)
+            sec_frame = ctk.CTkFrame(body, fg_color="#211813", corner_radius=10)
             sec_frame.pack(fill="x", padx=8, pady=6)
 
             ctk.CTkLabel(
@@ -2333,7 +2450,7 @@ class NetFireDNSApp(ctk.CTk):
             ctk.CTkLabel(
                 sec_frame, text=desc,
                 font=ctk.CTkFont(family="Segoe UI Variable", size=11),
-                text_color="#DCDDDE", justify="left", wraplength=545
+                text_color="#E9DED5", justify="left", wraplength=545
             ).pack(anchor="w", padx=14, pady=(0, 10))
 
         # Close Button
@@ -2503,7 +2620,7 @@ class NetFireDNSApp(ctk.CTk):
         ).pack(anchor="w", padx=18, pady=(16, 6))
 
         box = ctk.CTkTextbox(
-            window, fg_color=CONSOLE_BG, text_color=CYAN,
+            window, fg_color=CONSOLE_BG, text_color=EMBER,
             font=ctk.CTkFont(family="Cascadia Code", size=12),
             corner_radius=10, border_width=1, border_color=BORDER
         )
@@ -2566,7 +2683,7 @@ class NetFireDNSApp(ctk.CTk):
         window.transient(self)
 
         box = ctk.CTkTextbox(
-            window, fg_color=CONSOLE_BG, text_color=CYAN,
+            window, fg_color=CONSOLE_BG, text_color=EMBER,
             font=ctk.CTkFont(family="Cascadia Code", size=11),
             corner_radius=10, border_width=1, border_color=BORDER
         )

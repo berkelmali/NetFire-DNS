@@ -1,5 +1,5 @@
 """
-NetFire DNS v3.8 — Heartbeat Guard (Smart Failover)
+NetFire DNS v3.9 — Heartbeat Guard (Smart Failover)
 Background daemon thread that monitors target connectivity every N seconds.
 If consecutive failures exceed the threshold, it triggers an automatic DNS failover
 to the next available preset without interrupting an active voice session.
