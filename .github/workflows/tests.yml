@@ -1,0 +1,46 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:        # also run as a gate before every release build
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Lint (pyflakes)
+        run: python -m pyflakes .
+
+      - name: Packet engine tests
+        run: python -m tests.test_dpi_engine
+
+      - name: Feature tests (v3.7)
+        run: python -m tests.test_v37_features
+
+      - name: Fix regression tests (v3.9.1)
+        run: python -m tests.test_v391_fixes
+
+      - name: Robustness tests (v3.9.2)
+        run: python -m tests.test_v392
+
+      - name: Wire proof (no driver needed)
+        run: python -m tests.test_dpi_wire

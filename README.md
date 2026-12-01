@@ -66,6 +66,16 @@ Uygulama; **TürkNet** kullanıcılarından **Superonline Fiber** ve **Türk Tel
 
 ---
 
+## 🧱 v3.9.2: Sağlamlık
+
+- **Doğrulanmamış yedek motor kaldırıldı:** Eski GoodbyeDPI yedeği internetten bir zip indirip içindeki programı doğrulamadan yönetici yetkisiyle çalıştırıyordu. Aynı WinDivert sürücüsünü kullandığı için yerel motorun açamadığı durumda çoğu zaman o da açamıyordu. Ayrıca her durum kontrolünde `tasklist` çalıştırıyor, kullanıcının kendi başlattığı GoodbyeDPI'yi uygulamanınki sanıp bağlantı kesilirken kapatıyordu. Artık uygulama hiçbir şey indirmez ve dışarıdan program çalıştırmaz.
+- **Dosyaya günlük:** Tüm kayıtlar ve beklenmeyen hataların tam dökümü `%APPDATA%\NetFireDNS\logs\netfire.log` dosyasına yazılır (1 MB'lık 5 dosya, eskisi silinerek döner). Tepsi menüsündeki **Günlük Klasörünü Aç** ile ulaşılır; hata bildirirken bu dosyayı ekleyin. Dosya yalnızca bilgisayarınızda kalır.
+- **Testler yayından önce:** Her PR'da ve her sürüm derlemesinden önce tüm test paketleri ve statik denetim GitHub Actions'ta çalışır; biri başarısız olursa exe derlenmez ve yayın çıkmaz.
+- **Doğrulanabilir exe:** Sürüm notlarında exe'nin SHA-256 özeti ve PowerShell ile tek satırlık doğrulama komutu yer alır; özet ayrıca `NetFire_DNS.exe.sha256` dosyası olarak yayına eklenir.
+- **Sabit bağımlılıklar:** `requirements.txt` artık tam sürümler içerir; derleme her seferinde aynı kütüphanelerle yapılır.
+
+---
+
 ## 🛠 v3.9.1: Düzeltmeler
 
 - Yedek DNS'e geçişte (failover) çökme giderildi; seçilen sağlayıcı arayüzde doğru görünüyor.
@@ -124,7 +134,7 @@ Kaydedilen kanal, DNS sağlayıcısı ve DPI profili önceden belleğe yükleniy
 
 ## 🧠 Yerel DPI Motoru Nasıl Çalışıyor?
 
-v3.6 ile birlikte engel aşma işini **harici bir program değil, uygulamanın kendi motoru** yapar. `goodbyedpi.exe` yalnızca yerel motor sürücüyü açamazsa devreye giren yedek plandır.
+v3.6 ile birlikte engel aşma işini **harici bir program değil, uygulamanın kendi motoru** yapar. v3.9.2'den itibaren eski GoodbyeDPI yedeği tamamen kaldırıldı; uygulama dışarıdan hiçbir program indirmez veya çalıştırmaz.
 
 Motor, WinDivert filtresi sayesinde çekirdekten yalnızca **ilgili paketleri** alır (TLS ClientHello ve düz HTTP istekleri); geri kalan tüm trafik hiç kullanıcı alanına çıkmadan hızlı yolda devam eder. Yakalanan her pakette sırasıyla:
 
@@ -198,6 +208,10 @@ python -m tests.test_dpi_engine
 
 # v3.7 özellikleri: seqovl, ses UDP, ağ hafızası, sızıntı testi, güncelleme, kart sıralaması
 python -m tests.test_v37_features
+
+# v3.9.1 düzeltmeleri ve v3.9.2 sağlamlık (yedek motor yok, günlük, CI, sabit sürümler)
+python -m tests.test_v391_fixes
+python -m tests.test_v392
 
 # Paket kanıtı: gerçek bir ClientHello'nun telde nasıl parçalandığını gösterir
 python -m tests.test_dpi_wire
@@ -369,7 +383,7 @@ NetFire-DNS/
 ├── main.py              # Uygulama giriş noktası (Auto UAC Admin Elevation)
 ├── gui.py               # CustomTkinter koyu tema arayüzü & kanal yönetimi
 ├── dns_manager.py       # PowerShell & netsh DNS okuma, yazma ve yerel çözümleyici yönlendirmesi
-├── dpi_bypass.py        # İSS tespiti & motor seçimi (yerel motor / yedek goodbyedpi)
+├── dpi_bypass.py        # İSS tespiti & yerel motoru başlatma/durdurma
 ├── dpi_engine.py        # Yerel DPI bypass motoru (paket bölme, sahte paket, ters sıra)
 ├── dpi_packets.py       # IPv4/IPv6 + TCP, TLS ClientHello (SNI) ve HTTP paket cerrahisi
 ├── windivert.py         # WinDivert 2.2 sürücüsüne ctypes bağlayıcısı (harici bağımlılık yok)
@@ -381,6 +395,7 @@ NetFire-DNS/
 ├── updater.py           # GitHub sürüm denetimi (indirme yapmaz)
 ├── version.py           # Sürüm bilgisi için tek kaynak
 ├── fire_fx.py           # Alev logosu çizici, kıvılcım şeridi ve ateş efektleri
+├── app_log.py           # Dosyaya günlük (dönen dosyalar) ve beklenmeyen hata kaydı
 ├── connection_checker.py   # Hedef bağlantı & ses bölgesi ping ölçüm modülü
 ├── heartbeat_guard.py   # Kesintisiz bağlantı bekçi daemoni (Smart Failover)
 ├── dns_benchmark.py     # Multi-DNS ping & gecikme kıyaslama motoru

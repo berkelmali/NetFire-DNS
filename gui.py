@@ -58,6 +58,9 @@ import leak_test
 import network_memory
 import updater
 import fire_fx
+import app_log
+import logging
+import platform
 import webbrowser
 
 # ─── Theme ────────────────────────────────────────────────────────────────────────
@@ -179,8 +182,16 @@ def adapters_to_reset(selected_adapter: str, all_adapters, managed_adapters,
 #  MAIN APPLICATION
 # ═══════════════════════════════════════════════════════════════════════════════════
 
+_ui_log = logging.getLogger("UI")
+
+
 class NetFireDNSApp(ctk.CTk):
     MAX_LOG_LINES = 1000
+
+    def report_callback_exception(self, exc, val, tb):
+        """Errors raised inside Tk callbacks (buttons, timers) go to the log file."""
+        app_log.log_ui_exception(exc, val, tb)
+
     def __init__(self):
         super().__init__()
 
@@ -440,6 +451,10 @@ class NetFireDNSApp(ctk.CTk):
         self._fit_window()
 
         # Initial log
+        logging.getLogger("App").info(
+            "%s %s başlıyor — Windows %s (%s), Python %s, yönetici=%s",
+            version.APP_NAME, version.APP_VERSION, platform.release(), platform.version(),
+            platform.python_version(), self.is_admin_user)
         self.log(f"{version.APP_TITLE} başlatıldı.")
         if not self.is_admin_user:
             self.log("⚠  Yönetici yetkisi yok. DNS değiştirmek için yetki yükseltin.")
@@ -1467,6 +1482,7 @@ class NetFireDNSApp(ctk.CTk):
             TrayItem("DNS Önbelleğini Temizle", lambda i, item: self._ui(self.manual_flush_dns)),
             TrayItem("DNS Sızıntı Testi",       lambda i, item: self._ui(self.run_leak_test)),
             TrayItem("Bu Ağın Hafızasını Sil",  lambda i, item: self._ui(self.forget_this_network)),
+            TrayItem("Günlük Klasörünü Aç",     lambda i, item: self._ui(self.open_log_folder)),
             pystray.Menu.SEPARATOR,
             TrayItem("Çıkış",                  self._tray_exit),
         )
@@ -2375,8 +2391,6 @@ class NetFireDNSApp(ctk.CTk):
             if st.get("udp_flows"):
                 text += f" · 🎙 {st.get('udp_flows', 0)} ses akışı"
             parts.append(text)
-        elif engine == dpi_bypass.ENGINE_GOODBYEDPI:
-            parts.append("⚡ Yedek motor (goodbyedpi)")
 
         if doh_proxy.is_running():
             st = doh_proxy.stats()
@@ -2537,6 +2551,8 @@ class NetFireDNSApp(ctk.CTk):
              "• 'DNS KAÇIRMA ... engel sunucusuna'  →  Kanal 2 yeterlidir.\n"
              "• 'TCP bağlantısı hiç kurulamıyor'  →  IP seviyesinde engel; bu araç aşamaz, VPN gerekir.\n"
              "• 'Şifreli DNS sunucularına ulaşılamıyor'  →  İnternet bağlantınızı kontrol edin.\n\n"
+             "Uygulamanın tüm kayıtları %APPDATA%\\NetFireDNS\\logs\\netfire.log dosyasında tutulur (tepsi menüsü → "
+             "Günlük Klasörünü Aç). Hata bildirirken bu dosyayı eklemek sorunu bulmayı çok kolaylaştırır.\n\n"
              "🔬 Test & Kanıtla düğmesi tüm kontrolleri tek seferde yapıp paylaşılabilir bir rapor üretir; genel IP'niz "
              "maskelenir. Sorun bildirirken bu raporu ekleyin."),
 
@@ -2606,6 +2622,15 @@ class NetFireDNSApp(ctk.CTk):
             command=dialog.destroy
         ).pack(fill="x", padx=16, pady=12)
 
+    def open_log_folder(self):
+        """Show the folder holding the log file, for attaching it to a bug report."""
+        folder = app_log.log_dir()
+        try:
+            os.makedirs(folder, exist_ok=True)
+            os.startfile(folder)
+        except Exception as e:
+            self.log(f"Günlük klasörü açılamadı: {e}")
+
     def manual_flush_dns(self):
         self.log("DNS önbelleği temizleniyor...")
         threading.Thread(target=lambda: self._ui(self.log, dns_manager.flush_dns_cache()), daemon=True).start()
@@ -2641,6 +2666,7 @@ class NetFireDNSApp(ctk.CTk):
 
     def log(self, text):
         ts = datetime.datetime.now().strftime("%H:%M:%S")
+        _ui_log.info(text)
         self.log_box.configure(state="normal")
         self.log_box.insert("end", f"[{ts}]  {text}\n")
         try:
@@ -3081,6 +3107,7 @@ class NetFireDNSApp(ctk.CTk):
 # ─── Entry ────────────────────────────────────────────────────────────────────────
 
 def main():
+    app_log.setup()
     app = NetFireDNSApp()
     app.mainloop()
 

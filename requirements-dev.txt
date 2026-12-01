@@ -1,0 +1,2 @@
+# Geliştirme ve CI araçları (uygulamaya ve exe'ye girmez)
+pyflakes==4.1.0
