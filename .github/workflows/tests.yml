@@ -45,5 +45,8 @@ jobs:
       - name: Passive start tests (v3.9.3)
         run: python -m tests.test_v393
 
+      - name: Split DNS tests
+        run: python -m tests.test_split_dns
+
       - name: Wire proof (no driver needed)
         run: python -m tests.test_dpi_wire

@@ -149,6 +149,8 @@ def test_prepare_connection():
         defaults = {"selected_adapter": "Ethernet", "isp_info": {}, "_network_key": "",
                     "_isp_detected": False, "_bench_done": False}
         app = _fake_app(**{**defaults, **state})
+        app.split_dns_var = type("Var", (), {"get": lambda self: True})()
+        app._build_split_rules = lambda: calls.append("split") or []
         app._set_progress = lambda text: None
         app._ui_wait = lambda fn, *a, **k: applied.append(fn.__name__)
         app._apply_isp_info = lambda *a: None
@@ -168,14 +170,14 @@ def test_prepare_connection():
     try:
         gui.NetFireDNSApp._prepare_connection(make_app())
         check("ilk Bağlan'da İSS, hız testi ve ağ tanıma yapılıyor",
-              sorted(calls) == ["bench", "identify", "isp"], str(calls))
+              sorted(c for c in calls if c != "split") == ["bench", "identify", "isp"], str(calls))
         check("sonuçlar arayüze uygulanıyor",
               applied == ["<lambda>", "<lambda>", "<lambda>"], str(applied))
         calls.clear()
         applied.clear()
         gui.NetFireDNSApp._prepare_connection(
             make_app(_isp_detected=True, _bench_done=True, _network_key="key"))
-        check("aynı oturumda sonraki Bağlan beklemiyor (tekrar ölçüm yok)", calls == [], str(calls))
+        check("aynı oturumda sonraki Bağlan beklemiyor (tekrar ölçüm yok)", calls == ["split"], str(calls))
     finally:
         for f in fakes:
             f.stop()
@@ -188,7 +190,7 @@ def test_prepare_connection():
 
 def test_version():
     print("\n[5] Sürüm")
-    check("sürüm 3.9.3", version.APP_VERSION == "3.9.3")
+    check("sürüm en az 3.9.3", version.parse_version(version.APP_VERSION) >= (3, 9, 3))
     workflow = open(os.path.join(ROOT, ".github", "workflows", "tests.yml"), encoding="utf-8").read()
     check("CI bu paketi çalıştırıyor", "python -m tests.test_v393" in workflow)
 

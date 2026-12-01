@@ -66,6 +66,21 @@ Uygulama; **TürkNet** kullanıcılarından **Superonline Fiber** ve **Türk Tel
 
 ---
 
+## 🏢 v3.10: Şirket ve Okul Ağları için Bölünmüş DNS
+
+Kanal 2/3 açıkken bütün DNS sorguları şifreli olarak genel bir sağlayıcıya (Cloudflare vb.) gidiyordu. Genel bir sağlayıcı şirketin iç adlarını (`intranet.sirket.local`, dosya sunucusu, yazıcı) bilemeyeceği için bağlandığınız anda intranet çalışmaz oluyordu.
+
+Artık **yalnızca iç adlar kurumun kendi DNS sunucusuna**, geri kalan her şey şifreli DNS'e gider:
+
+- **Otomatik:** Ağın duyurduğu DNS soneki (DHCP / bağlantıya özgü sonek) ve arama listesi algılanır; o adlar ağın kendi DNS sunucusuna yönlendirilir. VPN kartlarının sonekleri kendi DNS'lerine gider. `lan`, `home.arpa`, özel ağ ters bölgeleri ve tek parçalı adlar (`dosyasunucusu`) modeme / kurum DNS'ine gider.
+- **Elle:** Logdaki **🏢 İç Ağ** düğmesiyle (veya `%APPDATA%\NetFireDNS\split_dns.txt` dosyasıyla) satır başına bir kural yazılır: `sirket.local 10.0.0.9 10.0.0.10`. BT ekipleri bu dosyayı dağıtabilir; elle yazılan kurallar otomatik olanlara baskındır.
+- **İç adlar asla dışarı sızmaz:** Kurumun DNS'i yanıt vermezse sorgu genel sağlayıcıya düşmez, hata döner.
+- **Kötü niyetli ağlara karşı:** Ağın duyurduğu sonekler körü körüne kabul edilmez. `com`, `com.tr`, `edu.tr` gibi genel uzantılar, hedef siteler ve şifreli DNS sağlayıcılarının adları reddedilir; otomatik kurallar yalnızca özel adresli (10.x, 192.168.x…) DNS sunucularını kullanır. Aksi hâlde bir kafe Wi-Fi'si "com" soneki duyurup tüm sorguları şifresiz yola çekebilirdi.
+- Ayarlardaki **🏢 Şirket/okul iç adlarını kurumun DNS'ine yönlendir** kutusuyla kapatılabilir (varsayılan açık). Tanılama raporunda kurum adı değil, yalnızca kural ve sorgu sayıları görünür.
+- Kanal 1 (şifresiz DNS) ağ kartına doğrudan genel bir sunucu yazdığı için iç adları çözemeyebilir; böyle bir ağda bağlanırken uygulama Kanal 2'yi önerir.
+
+---
+
 ## 🤫 v3.9.3: Sessiz Açılış
 
 - **Uygulamayı açmak hiçbir şey yapmaz.** Önceden uygulama açılır açılmaz ağ kartının DNS'ini otomatik moda alıyor, İSS tespiti ve DNS hız testi yapıyor, GitHub'a güncelleme soruyor ve bağlı olmasanız bile her 25-30 saniyede bir hedef sunuculara bağlantı deniyordu (40 saniyede 40 dış bağlantı ölçüldü). Artık siz **`⚡ BAĞLAN`**'a basana kadar sisteminize dokunulmaz ve ağa hiçbir şey gönderilmez (ölçüm: 0).
@@ -222,6 +237,8 @@ python -m tests.test_v37_features
 # v3.9.1 düzeltmeleri ve v3.9.2 sağlamlık (yedek motor yok, günlük, CI, sabit sürümler)
 python -m tests.test_v391_fixes
 python -m tests.test_v392
+python -m tests.test_v393        # sessiz açılış
+python -m tests.test_split_dns   # bölünmüş DNS (sahte iç DNS sunucusuyla gerçek paketler)
 
 # Paket kanıtı: gerçek bir ClientHello'nun telde nasıl parçalandığını gösterir
 python -m tests.test_dpi_wire
@@ -406,6 +423,7 @@ NetFire-DNS/
 ├── version.py           # Sürüm bilgisi için tek kaynak
 ├── fire_fx.py           # Alev logosu çizici, kıvılcım şeridi ve ateş efektleri
 ├── app_log.py           # Dosyaya günlük (dönen dosyalar) ve beklenmeyen hata kaydı
+├── split_dns.py         # Bölünmüş DNS: kurum iç adları kurumun DNS'ine, gerisi şifreli
 ├── connection_checker.py   # Hedef bağlantı & ses bölgesi ping ölçüm modülü
 ├── heartbeat_guard.py   # Kesintisiz bağlantı bekçi daemoni (Smart Failover)
 ├── dns_benchmark.py     # Multi-DNS ping & gecikme kıyaslama motoru

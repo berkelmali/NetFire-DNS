@@ -70,6 +70,7 @@ def build():
         "--hidden-import=version",
         "--hidden-import=fire_fx",
         "--hidden-import=app_log",
+        "--hidden-import=split_dns",
         # UPX must never touch the signed WinDivert driver files — a repacked
         # .sys loses its Microsoft-accepted signature and Windows refuses to load it.
         "--upx-exclude=WinDivert.dll",
