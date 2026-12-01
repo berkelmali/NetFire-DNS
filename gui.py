@@ -179,6 +179,14 @@ def adapters_to_reset(selected_adapter: str, all_adapters, managed_adapters,
     return targets
 
 
+def choose_adapter(saved_adapter, adapters) -> str:
+    """The adapter to start on: last session's if it is still up, else the busiest."""
+    adapters = list(adapters or [])
+    if saved_adapter and saved_adapter in adapters:
+        return saved_adapter
+    return adapters[0] if adapters else "Wi-Fi"
+
+
 # ═══════════════════════════════════════════════════════════════════════════════════
 #  MAIN APPLICATION
 # ═══════════════════════════════════════════════════════════════════════════════════
@@ -224,10 +232,15 @@ class NetFireDNSApp(ctk.CTk):
         self._preset_user_chosen  = bool(self._config.get("dns_preset_manual"))
         self._channel_user_chosen = bool(self._config.get("channel_manual"))
         self.is_admin_user        = admin_utils.is_admin()
-        self.adapters             = dns_manager.get_network_adapters()
-        saved_adapter = self._config.get("adapter")
-        self.selected_adapter     = (saved_adapter if saved_adapter in self.adapters
-                                     else (self.adapters[0] if self.adapters else "Wi-Fi"))
+        # Listing the adapters goes through PowerShell and takes seconds; doing
+        # it here kept the window from appearing for 5-9 s after a double-click.
+        # Start on last session's adapter and read the real list once the
+        # window is up (_load_adapters_async). Connect and the status refresh
+        # wait for it, so nothing acts on a guessed adapter.
+        self._saved_adapter       = self._config.get("adapter")
+        self.adapters             = [self._saved_adapter] if self._saved_adapter else []
+        self.selected_adapter     = self._saved_adapter or "Wi-Fi"
+        self._adapters_ready      = threading.Event()
         self.current_preset       = self._config.get("dns_preset") or "Cloudflare"
         self.dns_state            = None
         self.user_dns_enabled     = False
@@ -256,15 +269,8 @@ class NetFireDNSApp(ctk.CTk):
         dpi_engine.set_user_options(udp_voice=self.voice_var.get())
 
         # Opening the app changes nothing on the system — settings are applied
-        # only when the user presses Connect. The one exception is a repair: if
-        # an earlier session was killed and left the adapter on 127.0.0.1 with
-        # no resolver behind it, the machine has no DNS at all until fixed.
-        self._startup_repaired = False
-        if self.is_admin_user:
-            launch_state = dns_manager.get_current_dns(self.selected_adapter)
-            if launch_state.get("is_local_doh") and not doh_proxy.is_running():
-                dns_manager.reset_dns_to_dhcp(self.selected_adapter)
-                self._startup_repaired = True
+        # only when the user presses Connect. The one exception is a repair,
+        # done in _load_adapters_async (see there).
 
         # Network work (ISP lookup, speed test, network recognition, update
         # check) happens when Connect is pressed, once per session
@@ -284,10 +290,8 @@ class NetFireDNSApp(ctk.CTk):
 
         # Build
         self._build_ui()
-        if self._startup_repaired:
-            self.log("🩹 Önceki oturumdan kalan 127.0.0.1 DNS ayarı onarıldı (otomatik moda alındı) "
-                     "— aksi hâlde internet çalışmazdı.")
         self.log("Bağlan'a basana kadar sisteminize ve ağa dokunulmaz.")
+        self._load_adapters_async()
         self.refresh_status()
         self._schedule_auto_refresh()
         self._start_heartbeat_guard()
@@ -1065,6 +1069,10 @@ class NetFireDNSApp(ctk.CTk):
             height=38, corner_radius=10
         )
         self.adapter_dropdown.grid(row=1, column=0, sticky="ew", padx=(4, 8), pady=(4, 0))
+        if not self._adapters_ready.is_set():
+            # Picking from a list that is still being read would be overruled
+            # a moment later; _apply_adapters enables it.
+            self.adapter_dropdown.configure(state="disabled")
 
         # Preset OptionMenu (6 providers)
         ctk.CTkLabel(sel, text="DNS PROFİLİ",
@@ -1766,8 +1774,55 @@ class NetFireDNSApp(ctk.CTk):
                      f"({results[fastest_name]['ms']} ms) — bağlanmaya hazır.")
             self._sync_action_button()
 
+    def _load_adapters_async(self):
+        """
+        Read the adapter list off the UI thread, then hand it to _apply_adapters.
+
+        This is also where the one change made at launch happens: if an earlier
+        session was killed and left the adapter on 127.0.0.1 with no resolver
+        behind it, the machine has no DNS at all until it is put back.
+        """
+        def _work():
+            adapters, repaired = [], None
+            try:
+                adapters = dns_manager.get_network_adapters()
+                if self.is_admin_user:
+                    chosen = choose_adapter(self._saved_adapter, adapters)
+                    state = dns_manager.get_current_dns(chosen)
+                    if state.get("is_local_doh") and not doh_proxy.is_running():
+                        dns_manager.reset_dns_to_dhcp(chosen)
+                        repaired = chosen
+            except Exception:
+                _ui_log.exception("Ağ kartları okunamadı")
+            finally:
+                self._ui(self._apply_adapters, adapters, repaired)
+        threading.Thread(target=_work, name="AdapterLoad", daemon=True).start()
+
+    def _apply_adapters(self, adapters, repaired=None):
+        try:
+            if adapters:
+                chosen = choose_adapter(self._saved_adapter, adapters)
+                self.adapters = list(adapters)
+                self.selected_adapter = chosen
+                self._autopilot_last_adapter = chosen
+                if self._guard:
+                    self._guard.adapter_name = chosen
+                self.adapter_dropdown.configure(values=self.adapters)
+                self.adapter_dropdown.set(chosen)
+            self.adapter_dropdown.configure(state="normal")
+            if repaired:
+                self.log(f"🩹 Önceki oturumdan kalan 127.0.0.1 DNS ayarı onarıldı ({repaired} otomatik "
+                         "moda alındı) — aksi hâlde internet çalışmazdı.")
+        finally:
+            self._adapters_ready.set()
+
+    def _wait_for_adapters(self):
+        """Block a worker until the launch-time adapter list is in (bounded)."""
+        self._adapters_ready.wait(30)
+
     def _start_adapter_autopilot(self):
         def _loop():
+            self._wait_for_adapters()
             while not self._autopilot_stop.wait(12):
                 try:
                     adapters = dns_manager.get_network_adapters()
@@ -2133,6 +2188,7 @@ class NetFireDNSApp(ctk.CTk):
         """
         self._set_connection_state("connecting")
         self._ui(self.log, "⏳ Bağlanılıyor…")
+        self._wait_for_adapters()      # pressed within the first seconds after launch
         self._prepare_connection()
 
         use_doh = ("Kanal 2" in self.active_channel
@@ -2532,6 +2588,7 @@ class NetFireDNSApp(ctk.CTk):
         threading.Thread(target=self._do_refresh, daemon=True).start()
 
     def _do_refresh(self):
+        self._wait_for_adapters()
         dns = dns_manager.get_current_dns(self.selected_adapter)   # local read only
         if self.connection_state == "disconnected" and not self.user_dns_enabled:
             # Not connected: do not reach out to the target at all
@@ -2987,7 +3044,8 @@ class NetFireDNSApp(ctk.CTk):
 
         # Background threads and Tk timers would otherwise keep the interpreter
         # alive after the window is gone, which is exactly the leftover process
-        # this is meant to prevent.
+        # this is meant to prevent. os._exit skips atexit, so close the log here.
+        app_log.shutdown()
         os._exit(0)
 
     # ═══════════════════════════════════════════════════════════════════════════════
@@ -3261,6 +3319,7 @@ class NetFireDNSApp(ctk.CTk):
 
     def _on_termination_signal(self, signum, frame):
         self._emergency_cleanup()
+        app_log.shutdown()
         os._exit(0)
 
     def _emergency_cleanup(self):
@@ -3364,6 +3423,7 @@ class NetFireDNSApp(ctk.CTk):
                 pass
 
         self.destroy()
+        app_log.shutdown()
         sys.exit(0)
 
 

@@ -10,6 +10,7 @@ Run: python -m tests.test_v393
 import inspect
 import os
 import sys
+import threading
 import time
 from unittest.mock import patch
 
@@ -79,9 +80,11 @@ def test_launch_does_nothing():
     for forbidden in ("_detect_isp_async()", "_start_dns_benchmark", "_check_updates_async",
                       "_identify_network_async()", "check_target_tls"):
         check(f"açılışta '{forbidden}' çağrılmıyor", forbidden not in init)
+    loader = inspect.getsource(gui.NetFireDNSApp._load_adapters_async)
     check("açılışta DNS yalnızca 127.0.0.1 onarımı için değiştiriliyor",
-          init.count("reset_dns_to_dhcp(") == 1
-          and 'launch_state.get("is_local_doh") and not doh_proxy.is_running()' in init)
+          "reset_dns_to_dhcp(" not in init
+          and loader.count("reset_dns_to_dhcp(") == 1
+          and 'state.get("is_local_doh") and not doh_proxy.is_running()' in loader)
     check("otomatik bağlanma hâlâ yalnızca kullanıcı açtıysa", "_maybe_auto_connect" in init)
     auto = inspect.getsource(gui.NetFireDNSApp._maybe_auto_connect)
     check("otomatik bağlanma ayarı kontrol ediliyor", "auto_connect_var.get()" in auto)
@@ -97,6 +100,8 @@ def test_launch_does_nothing():
 
 def _fake_app(**attrs):
     app = gui.NetFireDNSApp.__new__(gui.NetFireDNSApp)
+    app._adapters_ready = threading.Event()
+    app._adapters_ready.set()
     for key, value in attrs.items():
         setattr(app, key, value)
     return app
@@ -188,8 +193,129 @@ def test_prepare_connection():
           "not self._channel_user_chosen" in memory and "not self._profile_user_chosen" in memory)
 
 
+# ─── [5] The window appears without waiting for PowerShell ───────────────────────
+
+class _Dropdown:
+    def __init__(self):
+        self.values, self.value, self.state = None, None, "disabled"
+
+    def configure(self, values=None, state=None):
+        if values is not None:
+            self.values = values
+        if state is not None:
+            self.state = state
+
+    def set(self, value):
+        self.value = value
+
+
+def _run_loader(app, applied):
+    gui.NetFireDNSApp._load_adapters_async(app)
+    deadline = time.time() + 5
+    while not applied and time.time() < deadline:
+        time.sleep(0.02)
+
+
+def test_fast_window():
+    print("\n[5] Pencere ağ kartı listesini beklemeden açılıyor")
+    init = inspect.getsource(gui.NetFireDNSApp.__init__)
+    check("açılışta PowerShell ile kart listesi beklenmiyor", "get_network_adapters(" not in init)
+    check("açılışta mevcut DNS okunmuyor (yalnızca arka planda)", "get_current_dns(" not in init)
+    check("kart listesi pencere kurulduktan sonra arka planda okunuyor",
+          init.index("self._build_ui()") < init.index("self._load_adapters_async()"))
+
+    check("kayıtlı kart hâlâ bağlıysa o seçiliyor",
+          gui.choose_adapter("Wi-Fi", ["Ethernet", "Wi-Fi"]) == "Wi-Fi")
+    check("kayıtlı kart yoksa interneti taşıyan kart seçiliyor",
+          gui.choose_adapter("USB", ["Ethernet", "Wi-Fi"]) == "Ethernet"
+          and gui.choose_adapter(None, ["Ethernet"]) == "Ethernet")
+    check("hiç kart yoksa güvenli varsayılan", gui.choose_adapter(None, []) == "Wi-Fi")
+
+    # Background load: list read, a leftover 127.0.0.1 repaired, the UI updated
+    applied, resets = [], []
+    app = _fake_app(is_admin_user=True, _saved_adapter="Wi-Fi", _guard=None,
+                    _ui=lambda fn, *a: applied.append(a))
+    record_reset = lambda a: resets.append(a) or (True, "")   # noqa: E731
+    with patch.object(dns_manager, "get_network_adapters", return_value=["Ethernet", "Wi-Fi"]), \
+         patch.object(dns_manager, "get_current_dns", return_value={"is_local_doh": True}), \
+         patch.object(dns_manager, "reset_dns_to_dhcp", record_reset), \
+         patch.object(gui.doh_proxy, "is_running", return_value=False):
+        _run_loader(app, applied)
+    check("arka plan okuması sonucu arayüze veriyor",
+          applied == [(["Ethernet", "Wi-Fi"], "Wi-Fi")], str(applied))
+    check("kalan 127.0.0.1 ayarı seçili kartta onarılıyor", resets == ["Wi-Fi"], str(resets))
+
+    resets.clear()
+    applied.clear()
+    with patch.object(dns_manager, "get_network_adapters", return_value=["Ethernet"]), \
+         patch.object(dns_manager, "get_current_dns", return_value={"is_local_doh": True}), \
+         patch.object(dns_manager, "reset_dns_to_dhcp", record_reset), \
+         patch.object(gui.doh_proxy, "is_running", return_value=True):
+        _run_loader(app, applied)
+    check("çözümleyici çalışırken 127.0.0.1'e dokunulmuyor", resets == [] and bool(applied), str(resets))
+
+    resets.clear()
+    applied.clear()
+    app.is_admin_user = False
+    with patch.object(dns_manager, "get_network_adapters", return_value=["Ethernet"]), \
+         patch.object(dns_manager, "get_current_dns", return_value={"is_local_doh": True}), \
+         patch.object(dns_manager, "reset_dns_to_dhcp", record_reset), \
+         patch.object(gui.doh_proxy, "is_running", return_value=False):
+        _run_loader(app, applied)
+    check("yönetici değilken hiçbir şey değiştirilmiyor", resets == [] and bool(applied), str(resets))
+
+    applied.clear()
+    with patch.object(dns_manager, "get_network_adapters", side_effect=RuntimeError("boom")):
+        _run_loader(app, applied)
+    check("okuma hata verse de arayüz bekletilmiyor", applied == [([], None)], str(applied))
+
+    # Applying the list on the UI thread
+    logged = []
+    app2 = _fake_app(_saved_adapter="Wi-Fi", _guard=None, adapter_dropdown=_Dropdown(),
+                     adapters=["Wi-Fi"], selected_adapter="Wi-Fi", log=logged.append)
+    app2._adapters_ready.clear()
+    gui.NetFireDNSApp._apply_adapters(app2, ["Ethernet", "Wi-Fi"], None)
+    check("liste ve seçim güncelleniyor",
+          app2.adapters == ["Ethernet", "Wi-Fi"] and app2.selected_adapter == "Wi-Fi"
+          and app2.adapter_dropdown.values == ["Ethernet", "Wi-Fi"]
+          and app2.adapter_dropdown.value == "Wi-Fi")
+    check("kart seçimi açılıyor ve bekleyenler serbest",
+          app2.adapter_dropdown.state == "normal" and app2._adapters_ready.is_set())
+    check("onarım yoksa onarım mesajı yok", not logged)
+
+    app3 = _fake_app(_saved_adapter=None, _guard=None, adapter_dropdown=_Dropdown(),
+                     adapters=[], selected_adapter="Wi-Fi", log=logged.append)
+    app3._adapters_ready.clear()
+    gui.NetFireDNSApp._apply_adapters(app3, ["Ethernet"], "Ethernet")
+    check("ilk açılışta interneti taşıyan kart seçiliyor ve onarım bildiriliyor",
+          app3.selected_adapter == "Ethernet" and app3._autopilot_last_adapter == "Ethernet"
+          and len(logged) == 1 and "onarıldı" in logged[0])
+
+    app4 = _fake_app(_saved_adapter=None, _guard=None, adapter_dropdown=None,
+                     adapters=[], selected_adapter="Wi-Fi", log=logged.append)
+    app4._adapters_ready.clear()
+    try:
+        gui.NetFireDNSApp._apply_adapters(app4, ["Ethernet"], None)
+    except AttributeError:
+        pass
+    check("arayüz hatası olsa bile bekleyenler serbest kalıyor", app4._adapters_ready.is_set())
+
+    connect = inspect.getsource(gui.NetFireDNSApp._do_connect)
+    check("Bağlan kart listesini bekliyor (tahmini karta uygulanmıyor)",
+          connect.index("self._wait_for_adapters()") < connect.index("self._prepare_connection()"))
+    refresh = inspect.getsource(gui.NetFireDNSApp._do_refresh)
+    check("durum yenileme kart listesini bekliyor",
+          refresh.index("self._wait_for_adapters()") < refresh.index("get_current_dns("))
+    autopilot = inspect.getsource(gui.NetFireDNSApp._start_adapter_autopilot)
+    check("otopilot ilk listeyi bekliyor", "self._wait_for_adapters()" in autopilot)
+
+    for name in ("on_app_close", "_handover_exit", "_on_termination_signal"):
+        src = inspect.getsource(getattr(gui.NetFireDNSApp, name))
+        check(f"{name} günlük dosyasını kapatıyor", "app_log.shutdown()" in src)
+
+
 def test_version():
-    print("\n[5] Sürüm")
+    print("\n[6] Sürüm")
     check("sürüm en az 3.9.3", version.parse_version(version.APP_VERSION) >= (3, 9, 3))
     workflow = open(os.path.join(ROOT, ".github", "workflows", "tests.yml"), encoding="utf-8").read()
     check("CI bu paketi çalıştırıyor", "python -m tests.test_v393" in workflow)
@@ -203,6 +329,7 @@ def run_tests():
     test_launch_does_nothing()
     test_refresh_idle()
     test_prepare_connection()
+    test_fast_window()
     test_version()
     print("\n" + "=" * 62)
     print(f"  {PASSED} passed, {FAILED} failed")
