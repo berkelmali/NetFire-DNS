@@ -108,6 +108,56 @@ _ISP_PROFILES: Dict[str, Dict[str, str]] = {
 }
 
 
+# HTTPS-only ISP lookup endpoints (plain HTTP can be tampered with on captive
+# portals or transparent ISP proxies). Each entry is (source_kind, url).
+ISP_ENDPOINTS: Tuple[Tuple[str, str], ...] = (
+    ("ipinfo", "https://ipinfo.io/json"),
+    ("ipwhois", "https://ipwho.is/"),
+    ("ipapico", "https://ipapi.co/json/"),
+)
+
+
+def parse_isp_response(source: str, data: dict) -> Optional[Dict[str, str]]:
+    """Normalise an ISP lookup JSON payload into {isp, org, as, ip}, or None."""
+    if not isinstance(data, dict):
+        return None
+
+    isp = org = asn = ip = ""
+    if source == "ipwhois":
+        if data.get("success") is False:
+            return None
+        conn = data.get("connection") if isinstance(data.get("connection"), dict) else {}
+        isp = str(conn.get("isp") or conn.get("org") or "").strip()
+        org = str(conn.get("org") or isp).strip()
+        raw_asn = conn.get("asn")
+        asn = f"AS{raw_asn}" if raw_asn else ""
+        ip = str(data.get("ip") or "").strip()
+    elif source == "ipinfo":
+        raw_org = str(data.get("org") or "").strip()
+        ip = str(data.get("ip") or "").strip()
+        org = raw_org
+        match = re.match(r"^(AS\d+)\s*(.*)$", raw_org, re.IGNORECASE)
+        if match:
+            asn = match.group(1).upper()
+            isp = match.group(2).strip() or raw_org
+        else:
+            isp = raw_org
+    elif source == "ipapico":
+        if data.get("error"):
+            return None
+        org = str(data.get("org") or "").strip()
+        isp = org
+        raw_asn = str(data.get("asn") or "").strip()
+        asn = raw_asn.upper() if raw_asn.upper().startswith("AS") else (f"AS{raw_asn}" if raw_asn else "")
+        ip = str(data.get("ip") or "").strip()
+    else:
+        return None
+
+    if not isp:
+        return None
+    return {"isp": isp, "org": org, "as": asn, "ip": ip}
+
+
 def detect_isp() -> Dict[str, Any]:
     """
     Detect the user's active Internet Service Provider (ISP).
@@ -128,17 +178,14 @@ def detect_isp() -> Dict[str, Any]:
         "recommendation_text": "İSS tespit edilemedi. DoH veya DPI Bypass kanalı önerilir.",
     }
 
-    for url, mapping in (
-        ("http://ip-api.com/json", {"isp": "isp", "org": "org", "as": "as", "ip": "query"}),
-        ("https://ipinfo.io/json", {"isp": "org", "org": "org", "ip": "ip"}),
-    ):
+    for source, url in ISP_ENDPOINTS:
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "NetFireDNS"})
             with urllib.request.urlopen(req, timeout=4) as res:
                 data = json.loads(res.read().decode("utf-8"))
-            for key, source in mapping.items():
-                info[key] = data.get(source, info.get(key, ""))
-            if info["isp"]:
+            parsed = parse_isp_response(source, data)
+            if parsed:
+                info.update(parsed)
                 break
         except Exception:
             continue

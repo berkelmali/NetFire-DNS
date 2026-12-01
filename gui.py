@@ -131,11 +131,56 @@ def _load_tray_icon(size: int = 128):
     return img
 
 
+def should_restore_on_exit(auto_restore: bool, was_local_doh: bool,
+                           adapter_state: dict | None = None) -> bool:
+    """
+    Decide whether DNS must be reset to DHCP when the app exits.
+
+    Leaving an adapter pointed at 127.0.0.1 / ::1 after the local resolver stops
+    would take the machine offline, so local-DoH DNS is always restored even when
+    the user unticked auto-restore. A plain public DNS preset (Kanal 1) honours
+    the user's preference.
+    """
+    if auto_restore or was_local_doh:
+        return True
+    return bool(adapter_state and adapter_state.get("is_local_doh"))
+
+
+def adapters_to_reset(selected_adapter: str, all_adapters, managed_adapters,
+                      get_dns_fn) -> list[str]:
+    """
+    Which adapters should be reset to DHCP on disconnect / teardown.
+
+    Always includes `selected_adapter`. Other adapters are touched ONLY if this
+    app actually configured them or they still point at the local DoH resolver
+    (127.0.0.1 / ::1) — never wiping static DNS on unrelated corporate, VPN,
+    WSL or Docker adapters.
+    """
+    targets: list[str] = []
+    if selected_adapter:
+        targets.append(selected_adapter)
+    managed = set(managed_adapters or ())
+    for adapter in (all_adapters or []):
+        if not adapter or adapter == selected_adapter or adapter in targets:
+            continue
+        if adapter in managed:
+            targets.append(adapter)
+            continue
+        try:
+            state = get_dns_fn(adapter) or {}
+        except Exception:
+            state = {}
+        if state.get("is_local_doh"):
+            targets.append(adapter)
+    return targets
+
+
 # ═══════════════════════════════════════════════════════════════════════════════════
 #  MAIN APPLICATION
 # ═══════════════════════════════════════════════════════════════════════════════════
 
 class NetFireDNSApp(ctk.CTk):
+    MAX_LOG_LINES = 1000
     def __init__(self):
         super().__init__()
 
@@ -191,11 +236,20 @@ class NetFireDNSApp(ctk.CTk):
         self._network_label        = ""
         self._active_mode          = None  # DPI preset the running engine was started with
         self._update_info          = None
+        self._managed_adapters     = set() # adapters this app actually applied DNS to
+        self._autopilot_stop       = threading.Event()
         dpi_engine.set_user_options(udp_voice=self.voice_var.get())
 
-        # Ensure app starts with normal DNS (DHCP) on launch until user presses button
+        # Ensure app starts with normal DNS (DHCP) unless user explicitly opted
+        # to keep static Kanal 1 DNS across sessions — stale 127.0.0.1 is always
+        # recovered so the machine is never left without working DNS.
         if self.is_admin_user:
-            dns_manager.reset_dns_to_dhcp(self.selected_adapter)
+            if self.auto_restore_on_exit.get():
+                dns_manager.reset_dns_to_dhcp(self.selected_adapter)
+            else:
+                launch_state = dns_manager.get_current_dns(self.selected_adapter)
+                if launch_state.get("is_local_doh"):
+                    dns_manager.reset_dns_to_dhcp(self.selected_adapter)
 
         # Heartbeat
         self._guard               = None
@@ -1550,8 +1604,9 @@ class NetFireDNSApp(ctk.CTk):
             self.log(f"🔄 FAILOVER: {frm} → {to}")
             self.log(f"   {data.get('reason', '')}")
             self.hb_preset.configure(text=f"{to} (auto)")
-            if to in ["Cloudflare", "Google DNS", "Quad9"]:
-                self.preset_seg.set("Google DNS" if to == "Google" else to)
+            if to in dns_manager.DNS_PRESETS:
+                self.current_preset = to
+                self.preset_dropdown.set(to)
             self.refresh_status()
 
         elif event == "all_failed":
@@ -1604,30 +1659,51 @@ class NetFireDNSApp(ctk.CTk):
 
     def _do_dns_benchmark(self):
         res = dns_benchmark.benchmark_all_providers()
-        fastest_name, fastest_ms, _ = dns_benchmark.find_fastest_provider()
+        fastest_name, _, _ = dns_benchmark.pick_fastest(res)
         self._ui(self._apply_benchmark_results, res, fastest_name)
 
     def _apply_benchmark_results(self, results, fastest_name):
         self.bench_btn.configure(text="⚡  En Hızlı DNS'i Bul & Seç", state="normal")
+        any_hijacked = False
         for name, data in results.items():
             if name not in self._bench_widgets:
                 continue
             ms = data.get("ms", -1)
             ok = data.get("ok", False)
+            hijacked = bool(data.get("hijacked"))
+            if hijacked:
+                any_hijacked = True
             card = self._bench_widgets[name]["card"]
             lbl = self._bench_widgets[name]["lbl"]
 
-            if ok and ms > 0:
-                lbl.configure(text=f"{ms} ms", text_color=EMBER if name != fastest_name else GREEN)
-                if name == fastest_name:
-                    card.configure(fg_color="#0D1F15", border_color=GREEN)
+            if ok and ms >= 0:
+                if hijacked:
+                    lbl.configure(text=f"{ms} ms ⚠", text_color=GOLD)
+                    card.configure(fg_color=SURFACE, border_color=GOLD)
                 else:
-                    card.configure(fg_color=SURFACE, border_color=BORDER)
+                    lbl.configure(text=f"{ms} ms", text_color=EMBER if name != fastest_name else GREEN)
+                    if name == fastest_name:
+                        card.configure(fg_color="#0D1F15", border_color=GREEN)
+                    else:
+                        card.configure(fg_color=SURFACE, border_color=BORDER)
             else:
                 lbl.configure(text="Erişilemiyor", text_color=RED)
                 card.configure(fg_color=SURFACE, border_color=BORDER)
 
-        if fastest_name:
+        if any_hijacked:
+            self.log("⚠ Şifresiz DNS (UDP:53) hız testi yanıtları İSS tarafından "
+                     "yönlendiriliyor olabilir — şifreli Kanal 2/3 kullanın.")
+
+        # Always order the failover chain by what was actually measured, even
+        # when the user keeps a manually chosen preset.
+        ranked = [name for name, data in
+                  sorted(results.items(),
+                         key=lambda kv: (bool(kv[1].get("hijacked")), kv[1].get("ms", 9999)))
+                  if data.get("ok") and data.get("ms", -1) >= 0]
+        if ranked and self._guard:
+            self._guard.set_chain(ranked)
+
+        if fastest_name and fastest_name in results:
             if self._preset_user_chosen and self.current_preset != fastest_name:
                 # Never overrule a deliberate choice; just say what was measured
                 self.log(f"⚡ En hızlı DNS: {fastest_name} ({results[fastest_name]['ms']} ms) — "
@@ -1639,37 +1715,59 @@ class NetFireDNSApp(ctk.CTk):
                      f"({results[fastest_name]['ms']} ms) — bağlanmaya hazır.")
             self._sync_action_button()
 
-        # Order the failover chain by what was actually measured, so a fallback
-        # never lands on a provider slower than the one that just failed.
-        ranked = [name for name, data in
-                  sorted(results.items(), key=lambda kv: kv[1].get("ms", 9999))
-                  if data.get("ok")]
-        if ranked and self._guard:
-            self._guard.set_chain(ranked)
-
     def _start_adapter_autopilot(self):
         def _loop():
-            while True:
-                time.sleep(12)
+            while not self._autopilot_stop.wait(12):
                 try:
                     adapters = dns_manager.get_network_adapters()
                     if adapters and adapters[0] != self._autopilot_last_adapter:
                         new_adapter = adapters[0]
                         self._autopilot_last_adapter = new_adapter
-                        self._ui(self._on_adapter_auto_switched, new_adapter)
+                        self._ui(self._on_adapter_auto_switched, new_adapter, adapters)
                 except Exception:
                     pass
-        threading.Thread(target=_loop, daemon=True).start()
+        threading.Thread(target=_loop, name="AdapterAutopilot", daemon=True).start()
 
-    def _on_adapter_auto_switched(self, new_adapter):
+    def _on_adapter_auto_switched(self, new_adapter, adapters=None):
+        old_adapter = self.selected_adapter
+        if adapters:
+            self.adapters = list(adapters)
+            try:
+                self.adapter_dropdown.configure(values=self.adapters)
+            except Exception:
+                pass
         self.selected_adapter = new_adapter
         self.adapter_dropdown.set(new_adapter)
+        if self._guard:
+            self._guard.adapter_name = new_adapter
         self.log(f"🔄 AĞ OTOPİLOTU: Aktif ağ kartı değişti → {new_adapter}")
         self._identify_network_async()
-        is_managed = self.user_dns_enabled and self.dns_state and not self.dns_state.get("is_dhcp")
-        if is_managed:
-            dns_manager.set_preset_dns(new_adapter, self.current_preset, enable_doh=self.doh_enabled_var.get())
-            self.log(f"⚡ {self.current_preset} DNS yeni karta ({new_adapter}) otomatik uygulandı!")
+
+        if self._is_protection_up() and self.is_admin_user:
+            use_doh = (doh_proxy.is_running()
+                       or "Kanal 2" in self.active_channel
+                       or "Kanal 3" in self.active_channel
+                       or self.doh_enabled_var.get())
+            preset = self.current_preset
+
+            def _migrate():
+                if use_doh:
+                    dns_manager.set_local_resolver_dns(new_adapter)
+                    self._managed_adapters.add(new_adapter)
+                    self._ui(self.log, f"🔒 Yerel DoH DNS yeni karta ({new_adapter}) otomatik uygulandı!")
+                else:
+                    dns_manager.set_preset_dns(new_adapter, preset)
+                    self._managed_adapters.add(new_adapter)
+                    self._ui(self.log, f"⚡ {preset} DNS yeni karta ({new_adapter}) otomatik uygulandı!")
+
+                if old_adapter and old_adapter != new_adapter and old_adapter in self._managed_adapters:
+                    dns_manager.reset_dns_to_dhcp(old_adapter)
+                    self._managed_adapters.discard(old_adapter)
+                    self._ui(self.log, f"↪ Eski kart ({old_adapter}) otomatik (DHCP) DNS moduna alındı.")
+                self._ui(self.refresh_status)
+
+            threading.Thread(target=_migrate, daemon=True).start()
+            return
         self.refresh_status()
 
     # ═══════════════════════════════════════════════════════════════════════════════
@@ -1995,13 +2093,16 @@ class NetFireDNSApp(ctk.CTk):
             messages.append(doh_msg)
             if doh_ok:
                 _, dns_msg = dns_manager.set_local_resolver_dns(self.selected_adapter)
+                self._managed_adapters.add(self.selected_adapter)
                 messages.append(dns_msg)
             else:
                 # Being offline is worse than being unencrypted
                 _, dns_msg = dns_manager.set_preset_dns(self.selected_adapter, self.current_preset)
+                self._managed_adapters.add(self.selected_adapter)
                 messages.append(f"↪ Şifresiz {self.current_preset} DNS'e geçildi.\n{dns_msg}")
         else:
             _, dns_msg = dns_manager.set_preset_dns(self.selected_adapter, self.current_preset)
+            self._managed_adapters.add(self.selected_adapter)
             messages.append(dns_msg)
 
         # 2) DPI layer
@@ -2174,7 +2275,7 @@ class NetFireDNSApp(ctk.CTk):
 
     def _do_refresh(self):
         dns  = dns_manager.get_current_dns(self.selected_adapter)
-        disc = connection_checker.check_target_connection()
+        disc = connection_checker.check_target_tls()
         self._ui(self._apply_refresh, dns, disc)
 
     def _apply_refresh(self, dns, disc):
@@ -2191,8 +2292,15 @@ class NetFireDNSApp(ctk.CTk):
 
         preset = dns.get("preset_name", "DHCP")
 
-        # DNS card
-        if dns.get("is_cloudflare"):
+        # DNS card — check local DoH BEFORE Cloudflare because safety_net puts
+        # 1.1.1.1 as secondary, which also sets is_cloudflare=True.
+        if dns.get("is_local_doh"):
+            doh_up = doh_proxy.stats().get("active_upstream", "") if doh_proxy.is_running() else ""
+            self.dns_card.configure(fg_color="#0D1F15", border_color="#1A4D2E")
+            self.dns_icon_lbl.configure(text="🔒")
+            self.dns_title_lbl.configure(text="Yerel Şifreli DNS (DoH)", text_color=GREEN)
+            self.dns_desc_lbl.configure(text=doh_up or "127.0.0.1 · ::1 (443/TLS)")
+        elif dns.get("is_cloudflare"):
             self.dns_card.configure(fg_color="#0D1F15", border_color="#1A4D2E")
             self.dns_icon_lbl.configure(text="⚡")
             self.dns_title_lbl.configure(text="Cloudflare DNS", text_color=GREEN)
@@ -2207,6 +2315,21 @@ class NetFireDNSApp(ctk.CTk):
             self.dns_icon_lbl.configure(text="🛡")
             self.dns_title_lbl.configure(text="Quad9 DNS", text_color=PURPLE)
             self.dns_desc_lbl.configure(text="9.9.9.9 · 149.112.112.112")
+        elif dns.get("is_adguard"):
+            self.dns_card.configure(fg_color="#0D1F15", border_color="#1A4D2E")
+            self.dns_icon_lbl.configure(text="🛡")
+            self.dns_title_lbl.configure(text="AdGuard DNS", text_color=GREEN)
+            self.dns_desc_lbl.configure(text="94.140.14.14 · 94.140.15.15")
+        elif dns.get("is_opendns"):
+            self.dns_card.configure(fg_color=ACCENT_BG, border_color=BORDER_GLOW)
+            self.dns_icon_lbl.configure(text="🟠")
+            self.dns_title_lbl.configure(text="OpenDNS", text_color=EMBER)
+            self.dns_desc_lbl.configure(text="208.67.222.222 · 208.67.220.220")
+        elif dns.get("is_controld"):
+            self.dns_card.configure(fg_color=PURPLE_BG, border_color="#2E1F60")
+            self.dns_icon_lbl.configure(text="🎛")
+            self.dns_title_lbl.configure(text="ControlD DNS", text_color=PURPLE)
+            self.dns_desc_lbl.configure(text="76.76.2.0 · 76.76.10.0")
         elif dns.get("is_dhcp"):
             self.dns_card.configure(fg_color=PANEL, border_color=BORDER)
             self.dns_icon_lbl.configure(text="🌐")
@@ -2224,14 +2347,15 @@ class NetFireDNSApp(ctk.CTk):
             self.disc_card.configure(fg_color="#0D1F15", border_color="#1A4D2E")
             self.disc_icon_lbl.configure(text="💬")
             self.disc_title_lbl.configure(text=f"Erişilebilir  ·  {ping}ms", text_color=GREEN)
-            self.disc_desc_lbl.configure(text="Hedef sunucularla bağlantı başarılı.")
+            self.disc_desc_lbl.configure(text="Hedef sunuculara TLS bağlantısı doğrulandı.")
             self.bar_led.configure(text_color=GREEN)
             disc_short = f"OK ({ping}ms)"
         else:
             self.disc_card.configure(fg_color=RED_BG, border_color="#4D1A1A")
             self.disc_icon_lbl.configure(text="🚫")
             self.disc_title_lbl.configure(text="Erişilemiyor", text_color=RED)
-            self.disc_desc_lbl.configure(text="DNS değiştirip tekrar deneyin.")
+            reason = disc.get("details") or "DNS değiştirip tekrar deneyin."
+            self.disc_desc_lbl.configure(text=reason[:58])
             self.bar_led.configure(text_color=RED)
             disc_short = "Kapalı"
 
@@ -2436,8 +2560,12 @@ class NetFireDNSApp(ctk.CTk):
 
             ("🛡 Ayarlarınıza ne oluyor?",
              "Uygulama açılışta DNS'i otomatik (DHCP) moda alır. BAĞLAN dediğinizde seçtiğiniz kanala göre DNS "
-             "ayarlanır; BAĞLANTIYI KES veya çıkış yaptığınızda ağ kartı yeniden otomatik (DHCP) moda döner, yani "
-             "modeminizin ya da İSS'nizin verdiği DNS kullanılır. Elle yazılmış eski bir DNS'te takılı kalmazsınız.\n\n"
+             "ayarlanır; BAĞLANTIYI KES dediğinizde ağ kartı yeniden otomatik (DHCP) moda döner, yani modeminizin ya da "
+             "İSS'nizin verdiği DNS kullanılır. Çıkışta da aynısı yapılır; 'Çıkışta DNS'i otomatik (DHCP) moduna geri "
+             "döndür' kutusunun işaretini kaldırırsanız Kanal 1'deki DNS çıkıştan sonra da korunur. Şifreli DNS "
+             "(127.0.0.1) ise her durumda geri alınır, çünkü uygulama kapanınca çalışmaz.\n\n"
+             "Yalnızca uygulamanın ayarladığı ağ kartlarına dokunulur; VPN, WSL veya Docker gibi diğer kartlardaki "
+             "DNS ayarlarınız korunur.\n\n"
              "Uygulama zorla kapatılırsa diye iki güvenlik ağı vardır: ikincil DNS olarak Cloudflare yazılır, böylece "
              "internetiniz kesilmez; ve uygulama bir sonraki açılışında DNS'i otomatik moda geri alır. Ağ sürücüsü, son "
              "bağlantı kapandığında Windows tarafından kaldırılır.\n\n"
@@ -2515,6 +2643,13 @@ class NetFireDNSApp(ctk.CTk):
         ts = datetime.datetime.now().strftime("%H:%M:%S")
         self.log_box.configure(state="normal")
         self.log_box.insert("end", f"[{ts}]  {text}\n")
+        try:
+            line_count = int(self.log_box.index("end-1c").split(".")[0])
+            if line_count > self.MAX_LOG_LINES:
+                excess = line_count - self.MAX_LOG_LINES
+                self.log_box.delete("1.0", f"{excess + 1}.0")
+        except Exception:
+            pass
         self.log_box.see("end")
         self.log_box.configure(state="disabled")
 
@@ -2546,6 +2681,7 @@ class NetFireDNSApp(ctk.CTk):
     def _handover_exit(self):
         """Close this instance completely, leaving nothing running behind."""
         self._cleanup_done = True          # an unelevated copy has nothing to undo
+        self._autopilot_stop.set()
 
         if self._guard:
             try:
@@ -2721,14 +2857,21 @@ class NetFireDNSApp(ctk.CTk):
                       fg_color=SURFACE, hover_color=BORDER, text_color=TEXT_MUTED,
                       height=32, width=90, corner_radius=8).pack(side="right")
 
+        def _safe_update(fn):
+            try:
+                if window.winfo_exists():
+                    fn()
+            except tk.TclError:
+                pass
+
         def worker():
             def progress(message):
-                self._ui(lambda: box.insert("end", f"  … {message}\n"))
+                self._ui(_safe_update, lambda m=message: box.insert("end", f"  … {m}\n"))
             try:
                 report = diagnostics.collect_report(on_progress=progress)
             except Exception as e:
                 report = f"Tanılama başarısız: {e}"
-            self._ui(lambda: (box.delete("1.0", "end"), box.insert("end", report)))
+            self._ui(_safe_update, lambda r=report: (box.delete("1.0", "end"), box.insert("end", r)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2782,11 +2925,10 @@ class NetFireDNSApp(ctk.CTk):
                 self._active_mode = report.best.profile
                 self._ui(self._show_profile, report.best.profile)
                 self._ui(self.channel_seg.set, "⚡ Kanal 3: DPI Bypass")
-                self.active_channel = "⚡ Kanal 3: DPI Bypass"
-                self._ui(self._save_settings)
+                self._ui(self.on_channel_change, "⚡ Kanal 3: DPI Bypass", False, True)
         elif report.dns_hijack_suspected:
             self._ui(self.channel_seg.set, "🔒 Kanal 2: DoH Şifreli")
-            self.active_channel = "🔒 Kanal 2: DoH Şifreli"
+            self._ui(self.on_channel_change, "🔒 Kanal 2: DoH Şifreli", False, True)
             self._ui(self.log, "↪ Kanal 2 (şifreli DNS) seçildi — engel DNS katmanında.")
 
         self._ui(self.refresh_status)
@@ -2837,7 +2979,9 @@ class NetFireDNSApp(ctk.CTk):
         if self._cleanup_done:
             return
         self._cleanup_done = True
+        self._autopilot_stop.set()
 
+        was_local_doh = doh_proxy.is_running()
         for stop in (doh_proxy.stop, dpi_bypass.stop_dpi_bypass):
             try:
                 stop()
@@ -2846,20 +2990,35 @@ class NetFireDNSApp(ctk.CTk):
 
         if not self.is_admin_user:
             return
+        # Fail safe: this also runs from atexit, a signal handler and the
+        # console-close thread, where reading a Tk variable raises
+        # ("main thread is not in main loop"). If the preference cannot be
+        # read, restore — a skipped restore can leave DNS on 127.0.0.1 with the
+        # resolver gone, i.e. no internet.
         try:
-            self._restore_original_dns()
+            auto_restore = bool(self.auto_restore_on_exit.get())
+        except Exception:
+            auto_restore = True
+        try:
+            adapter_state = (None if (auto_restore or was_local_doh)
+                             else dns_manager.get_current_dns(self.selected_adapter))
+        except Exception:
+            adapter_state = None
+            auto_restore = True
+        try:
+            if should_restore_on_exit(auto_restore, was_local_doh, adapter_state):
+                self._restore_original_dns()
         except Exception:
             pass
 
     def _restore_original_dns(self) -> str:
         """
-        Reset DNS to automatic (DHCP) mode on disconnect.
+        Reset managed DNS adapters to automatic (DHCP) mode on disconnect.
 
-        Always returns the adapter to DHCP so the system never stays stuck on a
-        manual DNS configuration after the app stops managing it.  A stale manual
-        entry (e.g. 127.0.0.1 from the local resolver, or a preset DNS) would
-        leave the machine with no working DNS the next time it boots — resetting
-        to DHCP is the only safe default.
+        Only touches `self.selected_adapter`, adapters this app configured, or
+        any adapter still pointing at the local DoH resolver (127.0.0.1 / ::1).
+        Unrelated adapters with intentional static DNS (corporate VPN, WSL,
+        Docker, Pi-hole) are left intact.
         """
         messages = []
 
@@ -2870,18 +3029,16 @@ class NetFireDNSApp(ctk.CTk):
         except Exception:
             pass
 
-        # Reset the selected adapter to DHCP (automatic)
-        ok, message = dns_manager.reset_dns_to_dhcp(self.selected_adapter)
-        messages.append(message)
-
-        # Also reset any other adapter that still points at our local resolver
-        for adapter in (self.adapters or ["Wi-Fi", "Ethernet"]):
-            if adapter == self.selected_adapter:
-                continue
-            state = dns_manager.get_current_dns(adapter)
-            if state.get("is_local_doh") or not state.get("is_dhcp"):
-                _, msg = dns_manager.reset_dns_to_dhcp(adapter)
-                messages.append(msg)
+        targets = adapters_to_reset(
+            self.selected_adapter,
+            self.adapters or ["Wi-Fi", "Ethernet"],
+            self._managed_adapters,
+            dns_manager.get_current_dns,
+        )
+        for adapter in targets:
+            _, msg = dns_manager.reset_dns_to_dhcp(adapter)
+            messages.append(msg)
+            self._managed_adapters.discard(adapter)
 
         return "\n".join(messages) or "DNS otomatik (DHCP) moduna döndürüldü."
 

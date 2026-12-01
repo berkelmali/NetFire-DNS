@@ -39,7 +39,8 @@ Uygulama; **TürkNet** kullanıcılarından **Superonline Fiber** ve **Türk Tel
 - Kronometre sayacı sadece koruma butonla açıldığında saymaya başlar; kapatıldığında `00:00:00 PASİF — DNS KAPALI` moduna döner.
 
 ### 🛡 4. Otomatik Kapanış Restorasyonu (Safe Clean Shutdown)
-- Koruma kapatıldığında veya uygulamadan çıkıldığında ağ kartı **otomatik (DHCP) DNS moduna** döner; yani modeminizin / İSS'nizin verdiği DNS kullanılır. Elle yazılmış eski bir adreste (örneğin kapanmış yerel çözümleyicinin `127.0.0.1`'inde) takılı kalınmaz.
+- Koruma kapatıldığında ağ kartı **otomatik (DHCP) DNS moduna** döner; yani modeminizin / İSS'nizin verdiği DNS kullanılır. Uygulamadan çıkarken de aynısı yapılır; **"Çıkışta DNS'i otomatik (DHCP) moduna geri döndür"** kutusunun işaretini kaldırırsanız Kanal 1'deki DNS çıkıştan sonra da korunur. Yerel şifreli çözümleyici (`127.0.0.1`) ise her durumda geri alınır, çünkü uygulama kapanınca çalışmaz.
+- Yalnızca uygulamanın ayarladığı ağ kartlarına dokunulur; VPN, WSL, Docker gibi diğer kartlardaki DNS ayarlarınız korunur.
 - Pencerenin **X** düğmesi uygulamayı kapatmaz, sistem tepsisine küçültür; tamamen çıkmak için tepsi menüsünden **Çıkış**'ı seçin. Koruma açıkken küçülttüğünüzde uygulama bunu bildirimle hatırlatır.
 - Yerel DPI motoru ve DoH çözümleyici durdurulur; WinDivert sürücüsü son tanıtıcı kapandığında kendini sistemden kaldırır.
 
@@ -57,11 +58,25 @@ Uygulama; **TürkNet** kullanıcılarından **Superonline Fiber** ve **Türk Tel
 
 ### 🔬 8. Test & Kanıtla Paneli
 - Tek tuşla tanılama raporu: sürücü durumu, motor sayaçları, DNS kaçırma kontrolü, gerçek bağlantı testleri ve paket kanıtı.
-- Rapor **paylaşıma hazırdır**: genel IP maskelenir (`95.70.x.x`), kişisel veri toplanmaz. Panoya kopyalayıp GitHub issue'suna yapıştırabilirsiniz.
+- Rapor **paylaşıma hazırdır**: genel IP maskelenir (`203.0.x.x` gibi), kişisel veri toplanmaz. Panoya kopyalayıp GitHub issue'suna yapıştırabilirsiniz.
 
 ### 🛡 9. Otomatik TTL & RST Koruması
 - Gelen SYN-ACK paketinin TTL'inden sunucunun kaç sekme uzakta olduğu öğrenilir; sahte paket **İSS'nin DPI kutusunu geçip sunucuya varmadan** ölecek şekilde ayarlanır.
 - DPI'ın bağlantıyı öldürmek için ürettiği sahte RST paketleri düşürülür — yalnızca motorun dokunduğu akışlar için ve yalnızca birkaç saniyelik pencerede, böylece sunucunun gerçek RST'si engellenmez.
+
+---
+
+## 🛠 v3.9.1: Düzeltmeler
+
+- Yedek DNS'e geçişte (failover) çökme giderildi; seçilen sağlayıcı arayüzde doğru görünüyor.
+- Ağ kartı değiştiğinde Kanal 2/3 açıksa yeni karta şifreli DNS uygulanıyor (önceden şifresiz DNS'e düşüyordu); eski kart otomatik moda alınıyor.
+- DNS hız testi bir kez çalışıyor ve İSS'nin yönlendirdiği (kaçırılmış) yanıtları ⚠ ile işaretliyor.
+- DNS durum kartı şifreli DNS'i, AdGuard'ı, OpenDNS'i ve ControlD'yi doğru gösteriyor.
+- Bağlantı kartı artık gerçek bir TLS bağlantısıyla (sertifika doğrulamalı) ölçüyor; engel sayfasına "erişilebilir" demiyor ve erişilemiyorsa nedenini yazıyor.
+- "Çıkışta DNS'i geri döndür" seçeneği artık gerçekten uygulanıyor; ilgisiz ağ kartlarındaki DNS ayarlarına dokunulmuyor.
+- İSS tespiti yalnızca HTTPS üzerinden yapılıyor.
+- Strateji bulucu, yalnızca DNS'i yönlendiren hatlarda yanlışlıkla "engel yok" demiyor; Kanal 2'yi öneriyor.
+- Günlük penceresi en fazla 1000 satır tutuyor; motor, ayar değişince gelen paket kanalını doğru yeniden açıyor.
 
 ---
 
@@ -290,7 +305,7 @@ Kanal 2 açıkken uygulama **görev yöneticisinden zorla kapatılırsa** (norma
 
 1. **Güvenlik ağı** — ikincil DNS olarak Cloudflare yazılır; yerel çözümleyici susarsa Windows otomatik ona düşer, internet kesilmez.
 2. **Nöbetçi (watchdog)** — uygulama açıkken her 30 saniyede kontrol eder; DNS `127.0.0.1`'de ama çözümleyici kapalıysa kendi kendine geri alır.
-3. **Açılışta onarım** — uygulama yönetici olarak açıldığında ağ kartını otomatik (DHCP) DNS moduna geri alır.
+3. **Açılışta onarım** — uygulama yönetici olarak açıldığında ağ kartı hâlâ `127.0.0.1`'e bakıyorsa otomatik (DHCP) DNS moduna geri alır (çıkışta geri döndürme açıksa her açılışta DHCP'ye alır).
 
 Yine de elle düzeltmek istersen, yönetici komut isteminde:
 

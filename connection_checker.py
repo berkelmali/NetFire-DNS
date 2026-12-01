@@ -7,6 +7,7 @@ Uses voice anycast endpoints & fallback IPs for reliable latency measurement.
 import socket
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Any
 
 # ─── Primary Target Endpoints ───────────────────────────────────────────────────
@@ -76,6 +77,59 @@ def check_target_connection(timeout: float = 3.0) -> dict:
         "ping_ms":      avg_ping,
         "details":      details,
         "host_results": results,
+    }
+
+
+def check_target_tls(timeout: float = 3.5) -> dict:
+    """
+    Verify real end-to-end TLS reachability to the target endpoints through the
+    system resolver (DNS + TCP + DPI/SNI + certificate validation).
+
+    Unlike a bare TCP connect, this cannot be fooled into reporting "accessible"
+    by an ISP block page that accepts port 443 and serves a forged certificate
+    or injects a RST once the ClientHello SNI goes out.
+    """
+    import strategy_finder
+
+    hosts = [host for host, _ in TARGET_HOSTS]
+
+    with ThreadPoolExecutor(max_workers=len(hosts), thread_name_prefix="tlschk") as pool:
+        probes = list(pool.map(
+            lambda h: strategy_finder.probe_host(h, timeout=timeout, resolve_over_doh=False),
+            hosts,
+        ))
+
+    results = []
+    diagnoses = []
+    total_time = 0.0
+    successful = 0
+
+    for probe in probes:
+        if probe.ok:
+            total_time += probe.ms
+            successful += 1
+            results.append(f"{probe.host}: {int(probe.ms)} ms OK ({probe.detail})")
+        else:
+            results.append(f"{probe.host}: {probe.diagnosis}")
+            if probe.diagnosis and probe.diagnosis not in diagnoses:
+                diagnoses.append(probe.diagnosis)
+
+    accessible = successful > 0
+    avg_ping = int(total_time / successful) if successful > 0 else -1
+
+    if accessible:
+        details = f"TLS Bağlantı OK ({successful}/{len(hosts)}) - Ort. {avg_ping} ms"
+    elif diagnoses:
+        details = diagnoses[0]
+    else:
+        details = "Hedef Sunuculara Erişilemiyor (DNS veya İSS Engeli)"
+
+    return {
+        "accessible":   accessible,
+        "ping_ms":      avg_ping,
+        "details":      details,
+        "host_results": results,
+        "diagnoses":    diagnoses,
     }
 
 # ─── Single Heartbeat Ping ────────────────────────────────────────────────────────

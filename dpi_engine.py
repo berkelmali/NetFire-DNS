@@ -488,9 +488,14 @@ class NativeDpiEngine:
         return True, "Yerel DPI motoru durduruldu ve sürücü serbest bırakıldı."
 
     def apply_config(self, config: DpiConfig) -> Tuple[bool, str]:
-        """Switch strategy; restarts the handles only when QUIC blocking changes."""
-        needs_restart = self.is_running and (config.block_quic != self.config.block_quic
-                                             or config.udp_voice != self.config.udp_voice)
+        """Switch strategy; restarts the handles when active capture filters change."""
+        old_inbound = self.config.auto_ttl or self.config.block_rst
+        new_inbound = config.auto_ttl or config.block_rst
+        needs_restart = self.is_running and (
+            config.block_quic != self.config.block_quic
+            or config.udp_voice != self.config.udp_voice
+            or new_inbound != old_inbound
+        )
         self.config = config
         if needs_restart:
             self.stop()

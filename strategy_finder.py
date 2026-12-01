@@ -128,6 +128,9 @@ class FinderReport:
 
     def summary(self) -> str:
         if not self.bypass_needed:
+            if self.dns_hijack_suspected:
+                return ("SNI engeli görünmüyor, ancak sistem DNS'i kaçırılıyor — "
+                        "DPI Bypass gerekmez, Kanal 2 (Şifreli DNS) sorunu çözer.")
             return ("Bu hatta engel görünmüyor — tüm hedeflere motor kapalıyken de "
                     "erişildi. DPI Bypass gerekmez.")
         if self.best is None:
@@ -231,6 +234,17 @@ def find_best_strategy(
 
     if baseline.perfect:
         report.bypass_needed = False
+        # The baseline resolved over DoH, so a line that *only* hijacks DNS
+        # (like TurkNet) looks completely open here. Probe once via the system
+        # resolver before declaring the line clean, so Kanal 2 is recommended.
+        if targets and not doh_proxy.is_running():
+            sys_probe = probe_host(targets[0], resolve_over_doh=False)
+            if not sys_probe.ok:
+                report.dns_hijack_suspected = True
+                say(f"   ⚠ Şifreli DNS ile tüm hedefler açıldı ama sistem DNS'i "
+                    f"başarısız ({sys_probe.diagnosis}) → DNS kaçırma var (Kanal 2 gerekli).")
+                _restore(engine, previous_config, was_running)
+                return report
         say("   Engel yok — DPI Bypass gerekmiyor.")
         _restore(engine, previous_config, was_running)
         return report

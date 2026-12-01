@@ -29,7 +29,7 @@ TEST_HOSTS: Tuple[str, ...] = ("discord.com", "gateway.discord.gg", "cloudflare.
 
 
 def mask_ip(address: str) -> str:
-    """95.70.152.158 → 95.70.x.x — enough to identify the ISP, not the user."""
+    """203.0.113.45 → 203.0.x.x — enough to identify the ISP, not the user."""
     parts = (address or "").split(".")
     if len(parts) == 4:
         return f"{parts[0]}.{parts[1]}.x.x"
