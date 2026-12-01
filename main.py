@@ -3,11 +3,16 @@ NetFire DNS v3.9 — Entry Point
 Auto-elevates to Administrator via UAC if required, then launches the GUI.
 """
 
+import app_log
 import admin_utils
 import gui
 
 
 def main():
+    # First thing: a packaged exe has no console, so without the file log an
+    # early failure would leave no trace at all.
+    app_log.setup()
+
     # Elevation first: run_as_admin() ends this process when it starts an
     # elevated copy, so only the instance that will really run the interface
     # reaches the lock below. Claiming it earlier would leave the elevated copy

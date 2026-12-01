@@ -3,13 +3,39 @@ name: Build & Release EXE
 on:
   push:
     tags:
-      - "v*"          # Runs on any tag starting with 'v' (e.g. v3.6.0)
+      - "v*"          # Runs on any tag starting with 'v' (e.g. v3.9.2)
 
 permissions:
   contents: write    # Needed to create releases & upload assets
 
 jobs:
+  verify-tag:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check tag matches the app version
+        run: |
+          $appVersion = python -c "import version; print(version.APP_VERSION)"
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          if ($appVersion -ne $tag) {
+            Write-Error "Tag $tag does not match APP_VERSION $appVersion in version.py"
+            exit 1
+          }
+
+  # Nothing is built or published unless every test passes on the tagged code
+  tests:
+    needs: verify-tag
+    uses: ./.github/workflows/tests.yml
+
   build:
+    needs: tests
     runs-on: windows-latest
     steps:
       - name: Checkout source
@@ -21,15 +47,6 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Check tag matches the app version
-        run: |
-          $appVersion = python -c "import version; print(version.APP_VERSION)"
-          $tag = "${{ github.ref_name }}".TrimStart("v")
-          if ($appVersion -ne $tag) {
-            Write-Error "Tag $tag does not match APP_VERSION $appVersion in version.py"
-            exit 1
-          }
-
       - name: Install dependencies
         run: pip install -r requirements.txt
 
@@ -40,6 +57,14 @@ jobs:
         run: |
           Get-ChildItem dist/ -Recurse
           (Get-Item dist/NetFire_DNS.exe).Length / 1MB
+
+      - name: Compute SHA-256
+        id: hash
+        run: |
+          $hash = (Get-FileHash dist/NetFire_DNS.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  NetFire_DNS.exe" | Out-File -FilePath dist/NetFire_DNS.exe.sha256 -Encoding ascii
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Output "SHA-256: $hash"
 
       - name: Create GitHub Release & upload EXE
         uses: softprops/action-gh-release@v2
@@ -53,10 +78,21 @@ jobs:
             2. Çift tıklayarak çalıştırın (Yönetici izni isteyecektir)
             3. Başka hiçbir kurulum gerekmez!
 
+            ### 🔐 Dosya doğrulama (SHA-256)
+            ```
+            ${{ steps.hash.outputs.sha256 }}
+            ```
+            İndirdiğiniz dosyanın bu yayından geldiğini PowerShell'de kontrol etmek için, dosyanın bulunduğu klasörde çalıştırın (`True` yazmalı):
+            ```powershell
+            (Get-FileHash .\NetFire_DNS.exe -Algorithm SHA256).Hash -eq "${{ steps.hash.outputs.sha256 }}"
+            ```
+
             ### ⚠️ Notlar
             - Windows Defender veya antivirüs yazılımı uyarı verebilir — bu PyInstaller kaynaklıdır, güvenle izin verebilirsiniz
             - Uygulama yönetici yetkisi gerektirir (DNS ayarları ve DPI bypass için)
-          files: dist/NetFire_DNS.exe
+          files: |
+            dist/NetFire_DNS.exe
+            dist/NetFire_DNS.exe.sha256
           draft: false
           prerelease: false
           generate_release_notes: true

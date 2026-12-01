@@ -1,7 +1,23 @@
-# NetFire DNS v3.0 — Bağımlılıklar
+# NetFire DNS — Bağımlılıklar (sabit sürümler)
 # Kurulum: pip install -r requirements.txt
+#
+# Sürümler bilerek sabitlendi: önceden yalnızca alt sınır vardı (>=) ve her
+# derleme o gün çıkan en yeni sürümü çekiyordu; bir kütüphane güncellemesi exe'yi
+# sessizce bozabilirdi. Buradaki sürümler v3.9.1 exe'sini derleyen CI ortamının
+# kurduğu sürümlerdir. Güncellemek için: sürümü değiştirin, testlerin geçtiğini
+# görün, sonra yayınlayın.
 
-customtkinter>=6.0.0    # Modern dark-theme Tkinter wrapper
-Pillow>=10.0.0          # System tray icon generation
-pystray>=0.19.5         # Windows System Tray integration
-pyinstaller>=6.0.0      # EXE packaging (only needed for build)
+# Uygulama
+customtkinter==6.0.0        # Koyu temalı Tkinter arayüzü
+darkdetect==0.8.0           # customtkinter bağımlılığı
+Pillow==13.0.0              # Simge ve alev çizimi
+pystray==0.19.5             # Sistem tepsisi
+six==1.17.0                 # pystray bağımlılığı
+
+# Derleme (yalnızca exe üretmek için)
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+altgraph==0.17.5
+pefile==2024.8.26
+pywin32-ctypes==0.2.3
+setuptools==84.2.1

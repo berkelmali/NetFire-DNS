@@ -25,7 +25,7 @@ def build():
             try:
                 os.remove(os.path.join(DIST_DIR, f))
                 print(f"Eski sürüm silindi: {f}")
-            except Exception as e:
+            except Exception:
                 try:
                     os.rename(os.path.join(DIST_DIR, f), os.path.join(DIST_DIR, f"{f}.old_{int(time.time())}.tmp"))
                 except Exception:
@@ -69,6 +69,7 @@ def build():
         "--hidden-import=updater",
         "--hidden-import=version",
         "--hidden-import=fire_fx",
+        "--hidden-import=app_log",
         # UPX must never touch the signed WinDivert driver files — a repacked
         # .sys loses its Microsoft-accepted signature and Windows refuses to load it.
         "--upx-exclude=WinDivert.dll",

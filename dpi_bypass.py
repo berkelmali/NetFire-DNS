@@ -1,10 +1,15 @@
 """
 NetFire DNS v3.9 — DPI Bypass Facade & ISP Auto-Detector
 
-The bypass itself is now ours: dpi_engine.py drives WinDivert directly, so no
-external goodbyedpi.exe process is downloaded or launched in the normal path.
-The legacy GoodbyeDPI launcher is kept only as an opt-in fallback for machines
-where our engine cannot open the driver.
+The bypass itself is ours: dpi_engine.py drives the bundled WinDivert driver
+directly. Nothing is downloaded and no external program is launched.
+
+The old GoodbyeDPI fallback was removed in v3.9.2. It downloaded an executable
+and ran it with administrator rights without verifying it, and it rarely
+helped: GoodbyeDPI uses the same WinDivert driver, so on a machine where our
+engine cannot open the driver it usually cannot either. It also treated any
+goodbyedpi.exe the user ran themselves as ours (and killed it on disconnect),
+and polled `tasklist` on every status check.
 
 Public API (unchanged for gui.py):
     detect_isp() -> dict
@@ -15,13 +20,8 @@ Public API (unchanged for gui.py):
 
 import os
 import re
-import sys
 import json
-import time
-import subprocess
 import urllib.request
-import zipfile
-import shutil
 import logging
 from typing import Optional, Tuple, Dict, Any
 
@@ -29,10 +29,7 @@ import dpi_engine
 
 logger = logging.getLogger("DPIBypass")
 
-CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-
 ENGINE_NATIVE = "native"
-ENGINE_GOODBYEDPI = "goodbyedpi"
 
 # ─── APPDATA STORAGE ──────────────────────────────────────────────────────────────
 
@@ -43,13 +40,8 @@ def _get_bin_dir() -> str:
     return bin_dir
 
 BIN_DIR = _get_bin_dir()
-GOODBYEDPI_EXE = os.path.join(BIN_DIR, "goodbyedpi.exe")
 
-# GoodbyeDPI download source (fallback engine only)
-GOODBYEDPI_ZIP_URL = "https://github.com/ValdikSS/GoodbyeDPI/releases/download/0.2.2/goodbyedpi-0.2.2.zip"
-
-# State of whichever engine is currently active
-_dpi_process: Optional[subprocess.Popen] = None
+# Whether the native engine was started through this facade
 _active_engine: Optional[str] = None
 
 
@@ -226,120 +218,12 @@ def resolve_mode(isp_info: Optional[Dict[str, Any]]) -> str:
     return "general"
 
 
-# ─── LEGACY GOODBYEDPI INSTALLER (fallback engine) ───────────────────────────────
-
-def _preferred_arch_dirs() -> Tuple[str, ...]:
-    return ("x86_64", "amd64", "x64") if sys.maxsize > 2 ** 32 else ("x86",)
-
-
-def ensure_goodbyedpi_installed() -> Tuple[bool, str]:
-    """Ensure goodbyedpi.exe and its WinDivert binaries exist in BIN_DIR."""
-    if os.path.exists(GOODBYEDPI_EXE):
-        return True, "GoodbyeDPI hazır."
-
-    # Bundled copy in assets/goodbyedpi/ takes priority over any download
-    _base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-    assets_gb = os.path.join(_base, "assets", "goodbyedpi")
-    if os.path.exists(os.path.join(assets_gb, "goodbyedpi.exe")):
-        try:
-            for item in os.listdir(assets_gb):
-                s = os.path.join(assets_gb, item)
-                if os.path.isfile(s):
-                    shutil.copy2(s, os.path.join(BIN_DIR, item))
-            return True, "GoodbyeDPI yerel paketten kopyalandı."
-        except Exception as e:
-            logger.warning("Local copy failed: %s", e)
-
-    try:
-        zip_path = os.path.join(BIN_DIR, "gbdpi.zip")
-        req = urllib.request.Request(GOODBYEDPI_ZIP_URL, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=12) as response, open(zip_path, "wb") as out_file:
-            shutil.copyfileobj(response, out_file)
-
-        with zipfile.ZipFile(zip_path, "r") as zip_ref:
-            zip_ref.extractall(BIN_DIR)
-        os.remove(zip_path)
-
-        # Pick the folder matching *this* machine's architecture. Walking blindly
-        # used to land on x86/ first and install the 32-bit build on 64-bit Windows.
-        source_dir = None
-        for root, dirs, files in os.walk(BIN_DIR):
-            if "goodbyedpi.exe" not in files:
-                continue
-            if os.path.basename(root).lower() in _preferred_arch_dirs():
-                source_dir = root
-                break
-            source_dir = source_dir or root
-
-        if source_dir:
-            for f in os.listdir(source_dir):
-                src = os.path.join(source_dir, f)
-                dst = os.path.join(BIN_DIR, f)
-                if os.path.isfile(src) and src != dst:
-                    shutil.copy2(src, dst)
-
-        if os.path.exists(GOODBYEDPI_EXE):
-            return True, "GoodbyeDPI indirme ve kurulumu tamamlandı [OK]"
-        return False, "GoodbyeDPI indirildi ancak çalıştırılabilir dosya bulunamadı."
-    except Exception as e:
-        return False, f"GoodbyeDPI indirilemedi: {e}"
-
-
-def _goodbyedpi_args(mode: str) -> Tuple[list, str]:
-    if mode == "superonline":
-        return ([GOODBYEDPI_EXE, "-9", "--set-ttl", "3",
-                 "--dns-addr", "1.1.1.1", "--dns-port", "53",
-                 "--dnsv6-addr", "2606:4700:4700::1111", "--dnsv6-port", "53"],
-                "Superonline DPI Bypass (GoodbyeDPI -9 + TTL 3)")
-    if mode == "ttnet":
-        return ([GOODBYEDPI_EXE, "-5", "--set-ttl", "3",
-                 "--dns-addr", "1.1.1.1", "--dns-port", "53"],
-                "Türk Telekom DPI Bypass (GoodbyeDPI -5)")
-    return ([GOODBYEDPI_EXE, "-7", "--dns-addr", "1.1.1.1", "--dns-port", "53"],
-            "Genel DPI Bypass (GoodbyeDPI -7)")
-
-
-def _start_goodbyedpi(mode: str) -> Tuple[bool, str]:
-    """Fallback path: launch the external GoodbyeDPI process."""
-    global _dpi_process, _active_engine
-
-    ok, msg = ensure_goodbyedpi_installed()
-    if not ok:
-        return False, msg
-
-    cmd_args, label = _goodbyedpi_args(mode)
-    try:
-        _dpi_process = subprocess.Popen(
-            cmd_args, cwd=BIN_DIR, creationflags=CREATE_NO_WINDOW,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        )
-    except Exception as e:
-        return False, f"DPI Bypass başlatılamadı: {e}"
-
-    # GoodbyeDPI exits immediately when the driver refuses to load, and the old
-    # code reported success anyway. Confirm it is still alive before claiming so.
-    time.sleep(1.0)
-    if _dpi_process.poll() is not None:
-        output = ""
-        try:
-            output = (_dpi_process.stdout.read() or b"").decode("utf-8", "replace").strip()
-        except Exception:
-            pass
-        code = _dpi_process.returncode
-        _dpi_process = None
-        return False, f"GoodbyeDPI hemen kapandı (çıkış kodu {code}). {output[:200]}"
-
-    _active_engine = ENGINE_GOODBYEDPI
-    return True, f"⚡ {label} başlatıldı (PID: {_dpi_process.pid})"
-
-
 # ─── DPI BYPASS ENGINE (public) ──────────────────────────────────────────────────
 
-def start_dpi_bypass(mode: str = "superonline", allow_fallback: bool = True) -> Tuple[bool, str]:
+def start_dpi_bypass(mode: str = "superonline") -> Tuple[bool, str]:
     """
-    Start the bypass. Uses our own WinDivert engine; only if that cannot open the
-    driver does it fall back to the bundled/downloaded GoodbyeDPI process.
-    Modes: "superonline", "ttnet", "vodafone", "general", "targets_only".
+    Start the native bypass engine with a named preset.
+    Modes: "superonline", "ttnet", "vodafone", "general", "targets_only", ...
     """
     global _active_engine
 
@@ -350,93 +234,35 @@ def start_dpi_bypass(mode: str = "superonline", allow_fallback: bool = True) -> 
         _active_engine = ENGINE_NATIVE
         return True, msg
 
-    logger.warning("Yerel motor başarısız: %s", msg)
-    if not allow_fallback:
-        return False, msg
-
-    fb_ok, fb_msg = _start_goodbyedpi(mode)
-    if fb_ok:
-        return True, f"{msg}\n↪ Yedek motora geçildi: {fb_msg}"
-    return False, f"{msg}\n↪ Yedek motor da başlatılamadı: {fb_msg}"
+    logger.warning("Yerel motor başlatılamadı: %s", msg)
+    return False, msg
 
 
 def stop_dpi_bypass() -> Tuple[bool, str]:
-    """Stop whichever engine is active and release the WinDivert driver."""
-    global _dpi_process, _active_engine
-
-    messages = []
+    """Stop the engine and release the WinDivert driver."""
+    global _active_engine
 
     if dpi_engine.is_running():
         _, msg = dpi_engine.stop()
-        messages.append(msg)
     else:
         dpi_engine.stop()
-
-    used_goodbyedpi = _active_engine == ENGINE_GOODBYEDPI or _dpi_process is not None
-
-    if _dpi_process is not None:
-        try:
-            _dpi_process.terminate()
-            _dpi_process.wait(timeout=3)
-        except Exception:
-            try:
-                _dpi_process.kill()
-            except Exception:
-                pass
-        _dpi_process = None
-
-    if used_goodbyedpi or _goodbyedpi_process_alive():
-        try:
-            subprocess.run(["taskkill", "/F", "/IM", "goodbyedpi.exe"],
-                           capture_output=True, creationflags=CREATE_NO_WINDOW)
-        except Exception:
-            pass
-        # Only the legacy 1.4 driver GoodbyeDPI installs is torn down here. The
-        # 2.2 driver our engine uses unloads itself when the last handle closes,
-        # and force-deleting the shared service would break other running tools.
-        for service in ("WinDivert1.4", "WinDivert14"):
-            try:
-                subprocess.run(["sc", "stop", service], capture_output=True,
-                               creationflags=CREATE_NO_WINDOW)
-                subprocess.run(["sc", "delete", service], capture_output=True,
-                               creationflags=CREATE_NO_WINDOW)
-            except Exception:
-                pass
-        messages.append("GoodbyeDPI süreci ve eski WinDivert sürücüsü temizlendi.")
-
+        msg = ""
     _active_engine = None
-    return True, "\n".join(messages) or "DPI Bypass servisi kapalı [OK]"
-
-
-def _goodbyedpi_process_alive() -> bool:
-    try:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq goodbyedpi.exe"],
-                             capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
-        return "goodbyedpi.exe" in (out.stdout or "").lower()
-    except Exception:
-        return False
+    return True, msg or "DPI Bypass servisi kapalı [OK]"
 
 
 def is_dpi_bypass_running() -> bool:
-    """True when either the native engine or the fallback process is active."""
-    if dpi_engine.is_running():
-        return True
-    if _dpi_process is not None and _dpi_process.poll() is None:
-        return True
-    return _goodbyedpi_process_alive()
+    """True while the native engine is diverting packets."""
+    return dpi_engine.is_running()
 
 
 def active_engine() -> Optional[str]:
-    """Which engine is currently carrying traffic: "native", "goodbyedpi" or None."""
-    if dpi_engine.is_running():
-        return ENGINE_NATIVE
-    if is_dpi_bypass_running():
-        return ENGINE_GOODBYEDPI
-    return None
+    """Which engine is carrying traffic: "native" or None."""
+    return ENGINE_NATIVE if dpi_engine.is_running() else None
 
 
 def engine_stats() -> dict:
-    """Live counters from the native engine (empty dict for the fallback)."""
+    """Live counters from the native engine (empty dict when it is off)."""
     return dpi_engine.stats() if dpi_engine.is_running() else {}
 
 

@@ -487,7 +487,7 @@ def optimize_dns_sockets() -> str:
     Run full Windows DNS socket & NetBIOS resolver optimization.
     Flushes DNS cache + clears NetBIOS cache (nbtstat -R).
     """
-    res1 = run_cmd("ipconfig /flushdns")
+    run_cmd("ipconfig /flushdns")
     run_cmd("nbtstat -R")
     return "DNS & NetBIOS Soket Önbelleği Optimize Edildi [OK]"
 

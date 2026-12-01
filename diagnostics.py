@@ -334,6 +334,8 @@ def collect_report(on_progress: Optional[Callable[[str], None]] = None,
     lines.append(f"Yönetici    : {'EVET' if is_admin else 'HAYIR — motor çalışamaz'}")
     ok, message = dpi_bypass.self_test()
     lines.append(f"WinDivert   : {'OK' if ok else 'BAŞARISIZ'} — {message}")
+    import app_log
+    lines.append(f"Günlük      : {app_log.DISPLAY_PATH}")
 
     section("2. Motor durumu")
     engine_name = dpi_bypass.active_engine()
