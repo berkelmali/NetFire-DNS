@@ -59,6 +59,7 @@ import network_memory
 import updater
 import fire_fx
 import app_log
+import split_dns
 import logging
 import platform
 import webbrowser
@@ -239,9 +240,12 @@ class NetFireDNSApp(ctk.CTk):
         self.doh_enabled_var       = tk.BooleanVar(value=False)
         self._autopilot_last_adapter = self.selected_adapter
         self.active_channel        = self._config.get("channel") or "Kanal 1: Standart"
-        self.isp_info              = {"isp": "Algılanıyor...", "recommendation_text": "İSS Tespiti Yapılıyor..."}
+        self.isp_info              = {"isp": "Bağlanınca algılanır",
+                                      "recommendation_text": "İSS, Bağlan'a bastığınızda algılanır."}
         self._profile_user_chosen  = bool(self._config.get("dpi_profile_manual"))
         self.voice_var             = tk.BooleanVar(value=bool(self._config.get("udp_voice", False)))
+        self.split_dns_var         = tk.BooleanVar(value=bool(self._config.get("split_dns", True)))
+        self._split_rules          = []    # rules worked out at the last Connect
         self.check_updates_enabled = bool(self._config.get("check_updates", True))
         self._network_key          = ""    # fingerprint of the network we are on
         self._network_label        = ""
@@ -251,16 +255,22 @@ class NetFireDNSApp(ctk.CTk):
         self._autopilot_stop       = threading.Event()
         dpi_engine.set_user_options(udp_voice=self.voice_var.get())
 
-        # Ensure app starts with normal DNS (DHCP) unless user explicitly opted
-        # to keep static Kanal 1 DNS across sessions — stale 127.0.0.1 is always
-        # recovered so the machine is never left without working DNS.
+        # Opening the app changes nothing on the system — settings are applied
+        # only when the user presses Connect. The one exception is a repair: if
+        # an earlier session was killed and left the adapter on 127.0.0.1 with
+        # no resolver behind it, the machine has no DNS at all until fixed.
+        self._startup_repaired = False
         if self.is_admin_user:
-            if self.auto_restore_on_exit.get():
+            launch_state = dns_manager.get_current_dns(self.selected_adapter)
+            if launch_state.get("is_local_doh") and not doh_proxy.is_running():
                 dns_manager.reset_dns_to_dhcp(self.selected_adapter)
-            else:
-                launch_state = dns_manager.get_current_dns(self.selected_adapter)
-                if launch_state.get("is_local_doh"):
-                    dns_manager.reset_dns_to_dhcp(self.selected_adapter)
+                self._startup_repaired = True
+
+        # Network work (ISP lookup, speed test, network recognition, update
+        # check) happens when Connect is pressed, once per session
+        self._isp_detected   = False
+        self._bench_done     = False
+        self._update_checked = False
 
         # Heartbeat
         self._guard               = None
@@ -274,21 +284,18 @@ class NetFireDNSApp(ctk.CTk):
 
         # Build
         self._build_ui()
+        if self._startup_repaired:
+            self.log("🩹 Önceki oturumdan kalan 127.0.0.1 DNS ayarı onarıldı (otomatik moda alındı) "
+                     "— aksi hâlde internet çalışmazdı.")
+        self.log("Bağlan'a basana kadar sisteminize ve ağa dokunulmaz.")
         self.refresh_status()
         self._schedule_auto_refresh()
         self._start_heartbeat_guard()
         self._tick_active_timer()
         self._start_adapter_autopilot()
-        self._detect_isp_async()
         self._register_emergency_cleanup()
-        # Measure the providers up front so the connect screen is already set to
-        # the fastest one for this location. The user had to press a button for
-        # this before, which meant most people simply connected on the default.
-        self.after(1500, self._start_dns_benchmark)
-        # Late enough that detection and the speed test have settled
-        self.after(6000, self._maybe_auto_connect)
-        # Quietly ask GitHub whether a newer release exists — never downloads
-        self.after(12000, self._check_updates_async)
+        # Only when the user turned it on: connect by itself at launch
+        self.after(1500, self._maybe_auto_connect)
 
         # X button → minimize to tray (not quit)
         self.protocol("WM_DELETE_WINDOW", self._minimize_to_tray)
@@ -582,7 +589,7 @@ class NetFireDNSApp(ctk.CTk):
         # ISP Status Label
         self.isp_lbl = ctk.CTkLabel(
             top_r,
-            text="🌐 İSS: Algılanıyor...",
+            text="🌐 İSS: Bağlanınca algılanır",
             font=ctk.CTkFont(family="Segoe UI Variable", size=11, weight="bold"),
             text_color=EMBER, fg_color=SURFACE, corner_radius=8, padx=10, pady=2
         )
@@ -591,7 +598,7 @@ class NetFireDNSApp(ctk.CTk):
         # ISP Recommendation
         self.isp_recom_lbl = ctk.CTkLabel(
             inner,
-            text="İSS tespiti yapılıyor...",
+            text="İSS ve en hızlı DNS, Bağlan'a bastığınızda belirlenir.",
             font=ctk.CTkFont(family="Segoe UI Variable", size=11),
             text_color=TEXT_MUTED
         )
@@ -616,8 +623,9 @@ class NetFireDNSApp(ctk.CTk):
             self._ui(self._apply_isp_info, info)
         threading.Thread(target=_job, daemon=True).start()
 
-    def _apply_isp_info(self, info):
+    def _apply_isp_info(self, info, identify: bool = True):
         self.isp_info = info
+        self._isp_detected = True
         isp_name = info.get("isp", "Bilinmiyor")
         recom = info.get("recommendation_text", "")
         self.isp_lbl.configure(text=f"🌐 İSS: {isp_name}")
@@ -643,7 +651,8 @@ class NetFireDNSApp(ctk.CTk):
             self.on_channel_change(recommended, user_initiated=False)
 
         # A measured result for this exact network beats a guess from the ISP
-        self._identify_network_async()
+        if identify:
+            self._identify_network_async()
 
     # ── NETWORK MEMORY ─────────────────────────────────────────────────────────────
 
@@ -697,7 +706,7 @@ class NetFireDNSApp(ctk.CTk):
             self._ui(self._apply_network_memory, key, label, remembered)
         threading.Thread(target=_job, daemon=True).start()
 
-    def _apply_network_memory(self, key, label, remembered):
+    def _apply_network_memory(self, key, label, remembered, during_connect: bool = False):
         """Start from the setup that was measured to work on this network."""
         self._network_key, self._network_label = key, label
         if not key or not remembered:
@@ -705,7 +714,7 @@ class NetFireDNSApp(ctk.CTk):
 
         self.log(f"🧠 Bu ağ tanındı ({label}) — daha önce "
                  f"{remembered.get('successes', 0)} kez doğrulanmış ayar var.")
-        if self.connection_state != "disconnected":
+        if self.connection_state != "disconnected" and not during_connect:
             return
 
         applied = []
@@ -1186,6 +1195,19 @@ class NetFireDNSApp(ctk.CTk):
         )
         self.voice_chk.pack(anchor="w", padx=22, pady=(4, 2))
 
+        self.split_chk = ctk.CTkCheckBox(
+            frame,
+            text="🏢 Şirket/okul iç adlarını kurumun DNS'ine yönlendir (bölünmüş DNS — Kanal 2/3)",
+            variable=self.split_dns_var,
+            command=self.toggle_split_dns,
+            font=ctk.CTkFont(family="Segoe UI Variable", size=11),
+            text_color=TEXT_DIM,
+            fg_color=ACCENT, hover_color=ACCENT_DIM,
+            checkmark_color="#FFF", border_color=BORDER,
+            corner_radius=6
+        )
+        self.split_chk.pack(anchor="w", padx=22, pady=(4, 2))
+
         self.autostart_chk = ctk.CTkCheckBox(
             frame,
             text="🚀 Windows açıldığında uygulamayı başlat",
@@ -1261,9 +1283,9 @@ class NetFireDNSApp(ctk.CTk):
         strip.grid_columnconfigure((0, 1, 2, 3), weight=1)
 
         self.hb_led = ctk.CTkLabel(
-            strip, text="●  Aktif",
+            strip, text="●  Bekliyor (bağlanınca başlar)",
             font=ctk.CTkFont(family="Segoe UI Variable", size=12, weight="bold"),
-            text_color=GREEN
+            text_color=TEXT_MUTED
         )
         self.hb_led.grid(row=0, column=0, padx=14, pady=12, sticky="w")
 
@@ -1385,6 +1407,15 @@ class NetFireDNSApp(ctk.CTk):
             text_color=TEXT_MUTED,
             height=26, width=70, corner_radius=6,
             command=self.open_blacklist_editor
+        ).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
+            btn_frame, text="🏢 İç Ağ",
+            font=ctk.CTkFont(family="Segoe UI Variable", size=11),
+            fg_color=SURFACE, hover_color=BORDER,
+            text_color=TEXT_MUTED,
+            height=26, width=70, corner_radius=6,
+            command=self.open_split_dns_editor
         ).pack(side="left", padx=(0, 6))
 
         ctk.CTkButton(
@@ -1586,7 +1617,10 @@ class NetFireDNSApp(ctk.CTk):
             else:
                 self._start_heartbeat_guard()
             self.hb_toggle.configure(text="Durdur")
-            self.hb_led.configure(text="●  Aktif", text_color=GREEN)
+            if self.user_dns_enabled:
+                self.hb_led.configure(text="●  Aktif", text_color=GREEN)
+            else:
+                self.hb_led.configure(text="●  Bekliyor (bağlanınca başlar)", text_color=TEXT_MUTED)
             self.log("Heartbeat Guard başlatıldı.")
 
     def _on_hb_event(self, event, data):
@@ -1679,6 +1713,7 @@ class NetFireDNSApp(ctk.CTk):
         self._ui(self._apply_benchmark_results, res, fastest_name)
 
     def _apply_benchmark_results(self, results, fastest_name):
+        self._bench_done = True
         self.bench_btn.configure(text="⚡  En Hızlı DNS'i Bul & Seç", state="normal")
         any_hijacked = False
         for name, data in results.items():
@@ -1928,6 +1963,7 @@ class NetFireDNSApp(ctk.CTk):
                 "dpi_profile": self.selected_profile,
                 "dpi_profile_manual": self._profile_user_chosen,
                 "udp_voice": bool(self.voice_var.get()),
+                "split_dns": bool(self.split_dns_var.get()),
                 "check_updates": self.check_updates_enabled,
                 "auto_restore_on_exit": bool(self.auto_restore_on_exit.get()),
                 "auto_connect_on_start": bool(self.auto_connect_var.get()),
@@ -1965,7 +2001,7 @@ class NetFireDNSApp(ctk.CTk):
         """Whether protection should come up by itself when the app starts."""
         self._save_settings()
         if self.auto_connect_var.get():
-            self.log("Açılışta otomatik bağlanma açık — uygulama başlar başlamaz korur.")
+            self.log("Açılışta otomatik bağlanma açık — uygulama açılınca kendiliğinden BAĞLAN'a basılmış gibi bağlanır.")
         else:
             self.log("Açılışta otomatik bağlanma kapalı.")
 
@@ -2097,6 +2133,7 @@ class NetFireDNSApp(ctk.CTk):
         """
         self._set_connection_state("connecting")
         self._ui(self.log, "⏳ Bağlanılıyor…")
+        self._prepare_connection()
 
         use_doh = ("Kanal 2" in self.active_channel
                    or "Kanal 3" in self.active_channel
@@ -2104,6 +2141,15 @@ class NetFireDNSApp(ctk.CTk):
         messages = []
 
         # 1) DNS layer
+        rules = self._split_rules if self.split_dns_var.get() else []
+        if use_doh:
+            doh_proxy.set_split_rules(rules)
+            summary = self._describe_split_rules(rules)
+            if summary:
+                self._ui(self.log, summary)
+        elif any(r.source != "default" for r in rules):
+            self._ui(self.log, "🏢 Bu ağın kurum içi adları var. Kanal 1 bunları çözemeyebilir; Kanal 2 "
+                               "iç adları kurumun DNS'ine, gerisini şifreli DNS'e yönlendirir.")
         if use_doh:
             doh_ok, doh_msg = doh_proxy.start(self.current_preset)
             messages.append(doh_msg)
@@ -2178,6 +2224,194 @@ class NetFireDNSApp(ctk.CTk):
         self._ui(self._on_connect_done, True, "",
                    f"Bağlandı ({len(blocked)} hedef hâlâ kapalı — Kanal 3'ü deneyin)")
 
+    def _ui_wait(self, callback, *args, timeout: float = 10.0):
+        """Run `callback` on the UI thread and wait for it (worker threads only)."""
+        done = threading.Event()
+
+        def run():
+            try:
+                callback(*args)
+            finally:
+                done.set()
+        self._ui(run)
+        done.wait(timeout)
+
+    def _prepare_connection(self):
+        """
+        The network work that used to run at launch: ISP lookup, DNS speed test
+        and recognising this network. It runs here, after the user pressed
+        Connect, so opening the app talks to nothing. Results are kept for the
+        session; recommendations never override a choice the user made by hand.
+        """
+        need_isp = not self._isp_detected
+        need_bench = not self._bench_done
+        need_identify = not self._network_key
+        # Split DNS is worked out on every connect: the network may have changed,
+        # and it must be read before the adapter is pointed at 127.0.0.1
+        self._split_rules = self._build_split_rules() if self.split_dns_var.get() else []
+        if not (need_isp or need_bench or need_identify):
+            return
+
+        self._set_progress("Ağ hazırlanıyor (İSS, en hızlı DNS)…")
+        found = {}
+
+        def isp_and_network():
+            info = dpi_bypass.detect_isp() if need_isp else dict(self.isp_info or {})
+            found["isp"] = info
+            if need_identify:
+                try:
+                    key, label = network_memory.identify(info, self.selected_adapter)
+                    found["network"] = (key, label, network_memory.recall(key))
+                except Exception:
+                    pass
+
+        def bench():
+            results = dns_benchmark.benchmark_all_providers()
+            found["bench"] = (results, dns_benchmark.pick_fastest(results)[0])
+
+        workers = [threading.Thread(target=isp_and_network, daemon=True)]
+        if need_bench:
+            workers.append(threading.Thread(target=bench, daemon=True))
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=12)
+
+        # Apply in order of trust: ISP guess, then what was measured on this network
+        if need_isp and "isp" in found:
+            self._ui_wait(self._apply_isp_info, found["isp"], False)
+        if "bench" in found:
+            self._ui_wait(self._apply_benchmark_results, *found["bench"])
+        if "network" in found:
+            key, label, remembered = found["network"]
+            self._ui_wait(self._apply_network_memory, key, label, remembered, True)
+
+    def _protected_domains(self):
+        """Names a network-announced suffix must never pull out of the encrypted path."""
+        names = list(dpi_engine.TARGET_DOMAINS)
+        names += [u.hostname for u in doh_proxy.DEFAULT_UPSTREAMS]
+        return names
+
+    def _build_split_rules(self):
+        try:
+            original = dns_manager.get_current_dns(self.selected_adapter).get("ipv4") or []
+            return split_dns.build_rules(self.selected_adapter, original,
+                                         protected=self._protected_domains())
+        except Exception as e:
+            self._ui(self.log, f"🏢 Bölünmüş DNS kuralları okunamadı: {e}")
+            return []
+
+    def _describe_split_rules(self, rules):
+        """Log line listing the rules worth mentioning (not the built-in zones)."""
+        named = [r for r in rules if r.source != "default"]
+        defaults = len(rules) - len(named)
+        if not rules:
+            return ""
+        shown = "; ".join(r.describe() for r in named[:4])
+        extra = f" (+{len(named) - 4})" if len(named) > 4 else ""
+        base = f"🏢 Bölünmüş DNS: {shown}{extra}" if named else "🏢 Bölünmüş DNS: kurum soneki yok"
+        if defaults:
+            base += f" · yerel ağ adları ({defaults} bölge) modeme/kurum DNS'ine"
+        return base
+
+    def toggle_split_dns(self):
+        self._save_settings()
+        if self.split_dns_var.get():
+            self.log("🏢 Bölünmüş DNS açık — kurum iç adları kurumun DNS'ine, gerisi şifreli DNS'e gider.")
+        else:
+            self.log("🏢 Bölünmüş DNS kapalı — tüm sorgular şifreli DNS'e gider (iç adlar çözülemeyebilir).")
+        if doh_proxy.is_running():
+            self.log("↪ Değişikliğin geçerli olması için bağlantıyı kesip yeniden bağlanın.")
+
+    def open_split_dns_editor(self):
+        """Manual split-DNS rules, with what the network announces shown alongside."""
+        path = split_dns.rules_file_path()
+        window = ctk.CTkToplevel(self)
+        window.title("🏢 İç Ağ — Bölünmüş DNS")
+        window.geometry("620x560")
+        window.configure(fg_color=BG)
+        window.transient(self)
+
+        ctk.CTkLabel(
+            window,
+            text=("Kanal 2/3 açıkken buradaki alan adları kurumun kendi DNS sunucusuna,\n"
+                  "diğer her şey şifreli DNS'e gider. Satır başına: alan_adı sunucu [sunucu …]\n"
+                  "Ağın duyurduğu sonekler otomatik eklenir (aşağıda); elle yazdıklarınız önceliklidir."),
+            font=ctk.CTkFont(family="Segoe UI Variable", size=12),
+            text_color=TEXT_DIM, justify="left"
+        ).pack(anchor="w", padx=18, pady=(16, 6))
+
+        box = ctk.CTkTextbox(
+            window, height=200, fg_color=CONSOLE_BG, text_color=EMBER,
+            font=ctk.CTkFont(family="Cascadia Code", size=12),
+            corner_radius=10, border_width=1, border_color=BORDER
+        )
+        box.pack(fill="both", expand=True, padx=18, pady=(0, 6))
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                box.insert("end", handle.read())
+        except FileNotFoundError:
+            box.insert("end", "# Örnek:\n# sirket.local 10.0.0.9 10.0.0.10\n")
+
+        found = ctk.CTkLabel(
+            window, text="Ağın duyurduğu iç adlar okunuyor…",
+            font=ctk.CTkFont(family="Cascadia Code", size=11),
+            text_color=TEXT_MUTED, justify="left", wraplength=580
+        )
+        found.pack(anchor="w", padx=18, pady=(0, 4))
+
+        status = ctk.CTkLabel(
+            window, text=f"Dosya: {path}",
+            font=ctk.CTkFont(family="Segoe UI Variable", size=10),
+            text_color=TEXT_FAINT
+        )
+        status.pack(anchor="w", padx=18)
+
+        def discover():
+            adapters, search = split_dns.discover_adapters()
+            original = dns_manager.get_current_dns(self.selected_adapter).get("ipv4") or []
+            auto = split_dns.rules_from_adapters(adapters, search, self.selected_adapter,
+                                                 original, self._protected_domains())
+            named = [r.describe() for r in auto if r.source == "auto"]
+            text = ("Otomatik: " + "; ".join(named)) if named else \
+                "Otomatik: bu ağ bir kurum soneki duyurmuyor."
+            if doh_proxy.is_running() and not named:
+                text += "  (bağlıyken kart 127.0.0.1'e baktığı için bağlantıyı kesip tekrar bakın)"
+
+            def show():
+                try:
+                    if window.winfo_exists():
+                        found.configure(text=text)
+                except tk.TclError:
+                    pass
+            self._ui(show)
+        threading.Thread(target=discover, daemon=True).start()
+
+        bar = ctk.CTkFrame(window, fg_color="transparent")
+        bar.pack(fill="x", padx=18, pady=(6, 16))
+
+        def save():
+            text = box.get("1.0", "end").strip() + "\n"
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(text)
+            except Exception as e:
+                status.configure(text=f"Kaydedilemedi: {e}", text_color=RED)
+                return
+            rules = split_dns.parse_rules_text(text)
+            status.configure(text=f"Kaydedildi — {len(rules)} kural", text_color=GREEN)
+            self.log(f"🏢 İç ağ kuralları kaydedildi: {len(rules)} kural.")
+            if doh_proxy.is_running():
+                self.log("↪ Değişikliğin geçerli olması için bağlantıyı kesip yeniden bağlanın.")
+
+        ctk.CTkButton(bar, text="💾 Kaydet", command=save,
+                      fg_color=ACCENT, hover_color=ACCENT_DIM,
+                      height=32, corner_radius=8).pack(side="left")
+        ctk.CTkButton(bar, text="Kapat", command=window.destroy,
+                      fg_color=SURFACE, hover_color=BORDER, text_color=TEXT_MUTED,
+                      height=32, width=80, corner_radius=8).pack(side="right")
+
     def _on_connect_done(self, ok, message, label):
         if message:
             self.log(message)
@@ -2188,8 +2422,13 @@ class NetFireDNSApp(ctk.CTk):
         self._set_connection_state("connected" if ok else "error")
         if self._guard:
             self._guard.is_dns_active = True
+            self.hb_led.configure(text="●  Aktif", text_color=GREEN)
         self.action_btn.configure(state="normal")
         self.refresh_status()
+        if ok and not self._update_checked:
+            # Asked once per session, only after the user chose to connect
+            self._update_checked = True
+            self._check_updates_async()
 
     # ── disconnect ──────────────────────────────────────────────────────────────
 
@@ -2233,6 +2472,9 @@ class NetFireDNSApp(ctk.CTk):
         self._last_block_kind = None
         if self._guard:
             self._guard.is_dns_active = False
+            if self._guard.is_running:
+                self.hb_led.configure(text="●  Bekliyor (bağlanınca başlar)", text_color=TEXT_MUTED)
+                self.hb_ping.configure(text="Ping: —")
         self.action_btn.configure(state="normal")
         self.refresh_status()
 
@@ -2290,8 +2532,12 @@ class NetFireDNSApp(ctk.CTk):
         threading.Thread(target=self._do_refresh, daemon=True).start()
 
     def _do_refresh(self):
-        dns  = dns_manager.get_current_dns(self.selected_adapter)
-        disc = connection_checker.check_target_tls()
+        dns = dns_manager.get_current_dns(self.selected_adapter)   # local read only
+        if self.connection_state == "disconnected" and not self.user_dns_enabled:
+            # Not connected: do not reach out to the target at all
+            disc = {"accessible": None, "ping_ms": -1, "details": "Bağlandığınızda test edilir."}
+        else:
+            disc = connection_checker.check_target_tls()
         self._ui(self._apply_refresh, dns, disc)
 
     def _apply_refresh(self, dns, disc):
@@ -2358,7 +2604,14 @@ class NetFireDNSApp(ctk.CTk):
             self.dns_desc_lbl.configure(text=v4[:35])
 
         # Target connection card
-        if disc.get("accessible"):
+        if disc.get("accessible") is None:
+            self.disc_card.configure(fg_color=PANEL, border_color=BORDER)
+            self.disc_icon_lbl.configure(text="💤")
+            self.disc_title_lbl.configure(text="Bağlı değil", text_color=TEXT_MUTED)
+            self.disc_desc_lbl.configure(text=disc.get("details", ""))
+            self.bar_led.configure(text_color=TEXT_MUTED)
+            disc_short = "test edilmedi"
+        elif disc.get("accessible"):
             ping = disc.get("ping_ms", -1)
             self.disc_card.configure(fg_color="#0D1F15", border_color="#1A4D2E")
             self.disc_icon_lbl.configure(text="💬")
@@ -2394,7 +2647,10 @@ class NetFireDNSApp(ctk.CTk):
 
         if doh_proxy.is_running():
             st = doh_proxy.stats()
-            parts.append(f"🔒 DoH {st.get('queries', 0)} sorgu")
+            text = f"🔒 DoH {st.get('queries', 0)} sorgu"
+            if st.get("split_queries"):
+                text += f" · 🏢 {st.get('split_queries')} iç"
+            parts.append(text)
 
         return "  ·  ".join(parts) if parts else "Motor kapalı"
 
@@ -2506,7 +2762,8 @@ class NetFireDNSApp(ctk.CTk):
         text_sections = [
             ("⚡ 3 Adımda Başla",
              "1. Uygulamayı Yönetici olarak açın (başlıkta sarı 'Yönetici Yap' düğmesi görünüyorsa henüz değilsiniz).\n"
-             "2. Kanal, İSS'nize göre zaten otomatik seçilidir — dokunmanıza gerek yok.\n"
+             "2. Kanalı seçmenize gerek yok: BAĞLAN'a bastığınızda İSS'niz algılanır ve uygun kanal ile en hızlı DNS "
+             "otomatik seçilir. Uygulamayı açmak tek başına hiçbir şey yapmaz.\n"
              "3. ⚡ BAĞLAN'a basın. Uygulama ayarları uygular, sonra gerçek bir bağlantı kurup çalıştığını doğrular "
              "ve ancak o zaman 'BAĞLI' yazar.\n\n"
              "Hepsi bu. İşiniz bitince ⏹ BAĞLANTIYI KES deyin; DNS ayarınız otomatik (DHCP) moda, yani modeminizin "
@@ -2565,6 +2822,9 @@ class NetFireDNSApp(ctk.CTk):
              "motor sadece onlara dokunur, diğer trafiğinize hiç karışmaz.\n\n"
              "• Otomatik toparlama: Bağlıyken İSS davranışını değiştirirse uygulama kendi kendine çalışan yeni bir strateji "
              "arar ve ona geçer; sizin bir şey yapmanız gerekmez.\n\n"
+             "• Şirket / okul ağı: Kanal 2/3 açıkken iç adlar (intranet, dosya sunucusu) kurumun kendi DNS'ine, gerisi "
+             "şifreli DNS'e gider. Ağın duyurduğu sonek otomatik algılanır; eksik olanları 🏢 İç Ağ düğmesinden "
+             "'sirket.local 10.0.0.9' biçiminde ekleyebilirsiniz.\n\n"
              "• Bağlantıyı kestikten sonra bir site tarayıcıda hâlâ açılıyorsa: tarayıcınız kendi şifreli DNS'ini "
              "kullanıyor ya da sayfayı önbellekten gösteriyor olabilir. 🕵 Sızıntı Testi bunu size söyler."),
 
@@ -2575,7 +2835,8 @@ class NetFireDNSApp(ctk.CTk):
              "çubuğuna bırakırsanız kalıcı görünür olur. Simgenin üzerine geldiğinizde koruma durumu yazar."),
 
             ("🛡 Ayarlarınıza ne oluyor?",
-             "Uygulama açılışta DNS'i otomatik (DHCP) moda alır. BAĞLAN dediğinizde seçtiğiniz kanala göre DNS "
+             "Uygulamayı açmak hiçbir ayara dokunmaz ve ağa hiçbir şey göndermez; İSS tespiti, hız testi ve bağlantı "
+             "kontrolleri BAĞLAN'a bastığınızda başlar. BAĞLAN dediğinizde seçtiğiniz kanala göre DNS "
              "ayarlanır; BAĞLANTIYI KES dediğinizde ağ kartı yeniden otomatik (DHCP) moda döner, yani modeminizin ya da "
              "İSS'nizin verdiği DNS kullanılır. Çıkışta da aynısı yapılır; 'Çıkışta DNS'i otomatik (DHCP) moduna geri "
              "döndür' kutusunun işaretini kaldırırsanız Kanal 1'deki DNS çıkıştan sonra da korunur. Şifreli DNS "
@@ -2739,6 +3000,8 @@ class NetFireDNSApp(ctk.CTk):
         card. The check runs off the UI thread and only when the state actually
         changes, so a persistent outage does not spam the log every 30 seconds.
         """
+        if disc.get("accessible") is None:
+            return                      # not connected, nothing was tested
         if disc.get("accessible"):
             if self._last_block_kind not in (None, "ok"):
                 self.log("✓ Bağlantı düzeldi.")

@@ -358,6 +358,11 @@ def collect_report(on_progress: Optional[Callable[[str], None]] = None,
         lines.append(f"              {doh_stats.get('queries')} sorgu, "
                      f"{doh_stats.get('cache_hits')} önbellek, "
                      f"sağlayıcı {doh_stats.get('active_upstream')}")
+        rules = doh_proxy.split_rules()
+        named = sum(1 for r in rules if getattr(r, "source", "") != "default")
+        lines.append(f"Bölünmüş DNS: {named} kurum kuralı, {len(rules) - named} yerel bölge, "
+                     f"{doh_stats.get('split_queries', 0)} iç sorgu "
+                     f"({doh_stats.get('split_errors', 0)} yanıtsız)")
 
     section("3. İSS ve DNS")
     say("İSS ve DNS kontrol ediliyor…")

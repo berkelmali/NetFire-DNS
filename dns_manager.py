@@ -522,6 +522,7 @@ _CONFIG_SCHEMA = {
     "dpi_profile_manual": bool,
     "udp_voice": bool,
     "check_updates": bool,
+    "split_dns": bool,
 }
 
 

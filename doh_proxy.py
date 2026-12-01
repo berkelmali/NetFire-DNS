@@ -27,6 +27,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+import split_dns
+
 logger = logging.getLogger("DoHProxy")
 
 DNS_PORT = 53
@@ -177,6 +179,8 @@ class ProxyStats:
     queries: int = 0
     cache_hits: int = 0
     upstream_errors: int = 0
+    split_queries: int = 0          # internal names sent to the network's own DNS
+    split_errors: int = 0
     active_upstream: str = ""
     last_names: List[str] = field(default_factory=list)
 
@@ -186,6 +190,8 @@ class ProxyStats:
             "queries": self.queries,
             "cache_hits": self.cache_hits,
             "upstream_errors": self.upstream_errors,
+            "split_queries": self.split_queries,
+            "split_errors": self.split_errors,
             "active_upstream": self.active_upstream,
             "last_names": list(self.last_names[-15:]),
         }
@@ -227,6 +233,8 @@ class LocalDohProxy:
         self._ssl_ctx = ssl.create_default_context()
         self._upstream_index = 0
         self._running = False
+        # Split DNS: internal names that must go to the network's own DNS
+        self.split_rules: list = []
 
     # ── lifecycle ───────────────────────────────────────────────────────────────
 
@@ -435,6 +443,18 @@ class LocalDohProxy:
             self.stats.cache_hits += 1
             return qid + cached[2:]
 
+        # Company / campus names go to the network's own DNS, never to a public
+        # DoH provider — it could not answer them, and it should not see them.
+        rule = split_dns.match(name, self.split_rules) if (name and self.split_rules) else None
+        if rule is not None:
+            self.stats.split_queries += 1
+            answer = split_dns.forward(query, rule.servers)
+            if answer is None:
+                self.stats.split_errors += 1
+                return servfail(query)          # deliberately no fallback to DoH
+            self._cache_put(key, b"\x00\x00" + answer[2:])
+            return answer
+
         # RFC 8484 recommends id=0 so responses are cacheable by the upstream
         normalized = b"\x00\x00" + query[2:]
         answer = self._query_upstreams(normalized)
@@ -559,7 +579,21 @@ def start(preset_name: str = "Cloudflare") -> Tuple[bool, str]:
 
 
 def stop() -> Tuple[bool, str]:
+    if _proxy is not None:
+        _proxy.split_rules = []
     return get_proxy().stop() if _proxy is not None else (True, "DoH çözümleyici kapalı.")
+
+
+def set_split_rules(rules) -> None:
+    """Install the split-DNS rules (takes effect for the next query)."""
+    proxy = get_proxy()
+    proxy.split_rules = list(rules or [])
+    with proxy._cache_lock:
+        proxy._cache.clear()            # answers may now come from a different server
+
+
+def split_rules() -> list:
+    return list(get_proxy().split_rules) if _proxy is not None else []
 
 
 def build_query(name: str, qtype: int = 1) -> bytes:
