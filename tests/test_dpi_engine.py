@@ -401,7 +401,7 @@ def test_finder_and_diagnostics():
     check("DNS kaçırma ayrıca uyarılır", "Kanal 2" in summary)
 
     check("skor doğru sayılır", blocked.best.score == 2 and blocked.best.perfect)
-    check("genel IP maskelenir", diagnostics.mask_ip("95.70.152.158") == "95.70.x.x")
+    check("genel IP maskelenir", diagnostics.mask_ip("203.0.113.45") == "203.0.x.x")
     check("boş IP güvenli", diagnostics.mask_ip("") == "gizlendi")
 
 
