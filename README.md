@@ -25,8 +25,8 @@ Uygulama; **TürkNet** kullanıcılarından **Superonline Fiber** ve **Türk Tel
 ## ✨ Öne Çıkan Özellikler
 
 ### 🌐 1. Akıllı İSS Tespiti & Otomatik Hazırlık
-- Uygulama başlatıldığında internet sağlayıcınızı (`TürkNet`, `Superonline`, `Türk Telekom / Avea`, `Vodafone`, `KabloNet` vb.) arka planda otomatik tespit eder.
-- Aynı anda altı DNS sağlayıcısını ölçer ve **en hızlısını kendiliğinden seçer** — siz açtığınızda bağlantı ekranı çoktan hazırdır (elle bir profil seçtiyseniz ona dokunmaz).
+- **Uygulamayı açmak hiçbir şey yapmaz:** sisteminize dokunulmaz, ağa hiçbir şey gönderilmez. Her şey **`⚡ BAĞLAN`**'a bastığınızda başlar.
+- BAĞLAN'a bastığınızda önce internet sağlayıcınız (`TürkNet`, `Superonline`, `Türk Telekom / Avea`, `Vodafone`, `KabloNet` vb.) tespit edilir ve altı DNS sağlayıcısı ölçülüp **en hızlısı seçilir** (elle bir profil seçtiyseniz ona dokunulmaz). Sonuçlar oturum boyunca saklanır; sonraki bağlanmalar beklemez.
 - İSS'nizin engelleme türüne göre (DNS Yönlendirmesi / SNI Bloklama) en uygun kanalı otomatik tavsiye eder ve seçer.
 
 ### 🔀 2. Üç Farklı Bağlantı Kanalı (Multi-Channel Switching)
@@ -35,7 +35,7 @@ Uygulama; **TürkNet** kullanıcılarından **Superonline Fiber** ve **Türk Tel
 - ⚡ **Kanal 3: Superonline & Türk Telekom DPI Bypass**: **Uygulamanın kendi paket motoru** (WinDivert 2.2 sürücüsü üzerinde, harici `goodbyedpi.exe` süreci olmadan) TLS ClientHello paketini SNI alan adının ortasından böler, sahte paket enjekte eder ve segmentleri ters sırayla göndererek SNI engellerini aşar.
 
 ### ⏱ 3. Dijital Kronometre & Manuel Kontrol
-- Uygulama açıldığında ağ kartını otomatik (DHCP) DNS moduna alır; siz **`⚡ BAĞLAN`** butonuna basmadan hiçbir DNS sunucusu, motor veya çözümleyici devreye girmez.
+- Uygulama açıldığında ağ kartınızın DNS ayarına dokunmaz; siz **`⚡ BAĞLAN`** butonuna basmadan hiçbir DNS sunucusu, motor veya çözümleyici devreye girmez ve hiçbir bağlantı testi yapılmaz.
 - Kronometre sayacı sadece koruma butonla açıldığında saymaya başlar; kapatıldığında `00:00:00 PASİF — DNS KAPALI` moduna döner.
 
 ### 🛡 4. Otomatik Kapanış Restorasyonu (Safe Clean Shutdown)
@@ -63,6 +63,16 @@ Uygulama; **TürkNet** kullanıcılarından **Superonline Fiber** ve **Türk Tel
 ### 🛡 9. Otomatik TTL & RST Koruması
 - Gelen SYN-ACK paketinin TTL'inden sunucunun kaç sekme uzakta olduğu öğrenilir; sahte paket **İSS'nin DPI kutusunu geçip sunucuya varmadan** ölecek şekilde ayarlanır.
 - DPI'ın bağlantıyı öldürmek için ürettiği sahte RST paketleri düşürülür — yalnızca motorun dokunduğu akışlar için ve yalnızca birkaç saniyelik pencerede, böylece sunucunun gerçek RST'si engellenmez.
+
+---
+
+## 🤫 v3.9.3: Sessiz Açılış
+
+- **Uygulamayı açmak hiçbir şey yapmaz.** Önceden uygulama açılır açılmaz ağ kartının DNS'ini otomatik moda alıyor, İSS tespiti ve DNS hız testi yapıyor, GitHub'a güncelleme soruyor ve bağlı olmasanız bile her 25-30 saniyede bir hedef sunuculara bağlantı deniyordu (40 saniyede 40 dış bağlantı ölçüldü). Artık siz **`⚡ BAĞLAN`**'a basana kadar sisteminize dokunulmaz ve ağa hiçbir şey gönderilmez (ölçüm: 0).
+- İSS tespiti, hız testi ve ağ tanıma BAĞLAN'a bastığınızda, bağlanmadan hemen önce yapılır ve oturum boyunca saklanır. Güncelleme denetimi ilk başarılı bağlantıdan sonra bir kez yapılır.
+- Bağlantı kontrolü (kalp atışı) yalnızca bağlıyken çalışır; bağlandığınız anda hemen başlar, bağlantıyı kestiğinizde durur.
+- Tek istisna onarımdır: önceki bir oturum zorla kapatılıp ağ kartını kapanmış yerel çözümleyicide (`127.0.0.1`) bıraktıysa, internetin çalışması için açılışta otomatik moda alınır.
+- "Açılışta otomatik bağlan" seçeneği yerinde ve varsayılan olarak kapalı; yalnızca siz açarsanız uygulama kendiliğinden bağlanır.
 
 ---
 
@@ -254,7 +264,7 @@ Kontrolün kendisi de değişti: eskiden yalnızca TCP bağlantısı kuruluyordu
 
 **Windows ile başlat — yönetici olarak, UAC sormadan.** Tek kutucukla uygulama açılışta başlatılır. Bu iş için kayıt defteri `Run` anahtarı yerine **yönetici yetkili zamanlanmış görev** kullanılır; çünkü `Run` anahtarı uygulamayı yetkisiz başlatır ve her açılışta UAC onayı sorulmasına yol açar. Yönetici yetkisi yoksa uygulama `Run` anahtarına düşer ve bunu size açıkça söyler.
 
-**Açılışta otomatik bağlan.** İkinci bir kutucukla uygulama açılır açılmaz (İSS tespiti ve hız testi bittikten sonra) kendiliğinden bağlanır. İkisi birlikte, Windows servisi kurmadan "açılıştan itibaren koruma" davranışını verir.
+**Açılışta otomatik bağlan.** İkinci bir kutucukla uygulama açılınca, sanki BAĞLAN'a basılmış gibi kendiliğinden bağlanır (varsayılan olarak kapalıdır; kapalıyken uygulama siz basana kadar hiçbir şey yapmaz). İkisi birlikte, Windows servisi kurmadan "açılıştan itibaren koruma" davranışını verir.
 
 **Alan adı listesi artık uygulama içinden düzenlenir.** Günlük çubuğundaki `📝 Liste` düğmesi listeyi açar; `Hedef alan adlarını doldur` ile tek tıkta hazırlanır. Liste boş bırakılırsa motor tüm trafiğe uygulanır.
 
@@ -319,7 +329,7 @@ Kanal 2 açıkken uygulama **görev yöneticisinden zorla kapatılırsa** (norma
 
 1. **Güvenlik ağı** — ikincil DNS olarak Cloudflare yazılır; yerel çözümleyici susarsa Windows otomatik ona düşer, internet kesilmez.
 2. **Nöbetçi (watchdog)** — uygulama açıkken her 30 saniyede kontrol eder; DNS `127.0.0.1`'de ama çözümleyici kapalıysa kendi kendine geri alır.
-3. **Açılışta onarım** — uygulama yönetici olarak açıldığında ağ kartı hâlâ `127.0.0.1`'e bakıyorsa otomatik (DHCP) DNS moduna geri alır (çıkışta geri döndürme açıksa her açılışta DHCP'ye alır).
+3. **Açılışta onarım** — uygulama yönetici olarak açıldığında ağ kartı hâlâ kapanmış yerel çözümleyiciye (`127.0.0.1`) bakıyorsa otomatik (DHCP) DNS moduna geri alır. Açılışta sisteme dokunulan tek durum budur; normal kullanımda hiç oluşmaz.
 
 Yine de elle düzeltmek istersen, yönetici komut isteminde:
 

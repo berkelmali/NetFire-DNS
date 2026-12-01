@@ -207,7 +207,7 @@ def test_ci_workflows():
     check("SHA-256 hesaplanıyor", "Get-FileHash dist/NetFire_DNS.exe -Algorithm SHA256" in release)
     check("SHA-256 sürüm notlarında", "${{ steps.hash.outputs.sha256 }}" in release)
     check(".sha256 dosyası da yükleniyor", "dist/NetFire_DNS.exe.sha256" in release)
-    check("sürüm 3.9.2", version.APP_VERSION == "3.9.2")
+    check("sürüm en az 3.9.2", version.parse_version(version.APP_VERSION) >= (3, 9, 2))
 
 
 def run_tests():

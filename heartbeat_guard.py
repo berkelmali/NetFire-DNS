@@ -89,12 +89,31 @@ class HeartbeatGuard:
         self.chain             = list(FAILOVER_CHAIN)
 
         self._stop_event       = threading.Event()
+        self._wake_event       = threading.Event()   # cuts a wait short on connect/stop
         self._thread: Optional[threading.Thread] = None
 
         self.consecutive_failures = 0
         self.current_preset_index = 0   # index into FAILOVER_CHAIN
         self.is_running           = False
-        self.is_dns_active        = False
+        self._dns_active          = False
+
+    # ── Protection state ──────────────────────────────────────────────────────────
+
+    @property
+    def is_dns_active(self) -> bool:
+        """True while the user is connected; the guard only probes then."""
+        return self._dns_active
+
+    @is_dns_active.setter
+    def is_dns_active(self, value: bool) -> None:
+        value = bool(value)
+        changed = value != self._dns_active
+        self._dns_active = value
+        if not value:
+            self.consecutive_failures = 0
+        if changed:
+            # Start checking right away on connect instead of up to a cycle later
+            self._wake_event.set()
 
     # ── Public API ────────────────────────────────────────────────────────────────
 
@@ -115,6 +134,7 @@ class HeartbeatGuard:
     def stop(self):
         """Signal the heartbeat thread to stop."""
         self._stop_event.set()
+        self._wake_event.set()
         self.is_running = False
         logger.info("HeartbeatGuard stopped.")
 
@@ -158,8 +178,14 @@ class HeartbeatGuard:
     def _run_loop(self):
         """Main heartbeat loop — the gap between checks depends on the state."""
         while not self._stop_event.is_set():
-            self._tick()
-            self._stop_event.wait(timeout=self._next_delay())
+            # Nothing leaves the machine until the user presses Connect: while
+            # protection is off the guard does not probe anything at all. It used
+            # to open a TLS connection to the target every 25 seconds even when
+            # the user had never connected.
+            if self._dns_active:
+                self._tick()
+            self._wake_event.wait(timeout=self._next_delay())
+            self._wake_event.clear()
 
     def _next_delay(self) -> float:
         """
