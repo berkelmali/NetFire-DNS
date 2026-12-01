@@ -88,7 +88,7 @@ Artık **yalnızca iç adlar kurumun kendi DNS sunucusuna**, geri kalan her şey
 - Bağlantı kontrolü (kalp atışı) yalnızca bağlıyken çalışır; bağlandığınız anda hemen başlar, bağlantıyı kestiğinizde durur.
 - Tek istisna onarımdır: önceki bir oturum zorla kapatılıp ağ kartını kapanmış yerel çözümleyicide (`127.0.0.1`) bıraktıysa, internetin çalışması için açılışta otomatik moda alınır.
 - "Açılışta otomatik bağlan" seçeneği yerinde ve varsayılan olarak kapalı; yalnızca siz açarsanız uygulama kendiliğinden bağlanır.
-- **Pencere hemen açılır.** Ağ kartı listesi PowerShell'den okunurken pencere 5-9 saniye hiç görünmüyordu; liste artık pencere açıldıktan sonra arka planda okunur (ölçüm: 9 sn → 2,8 sn). Bu birkaç saniye içinde BAĞLAN'a basılırsa bağlantı listenin gelmesini bekler, tahmini bir karta uygulanmaz.
+- **v3.10.1: Pencere hemen açılır.** Ağ kartı listesi PowerShell'den okunurken pencere 5-9 saniye hiç görünmüyordu; liste artık pencere açıldıktan sonra arka planda okunur (ölçüm: 9 sn → 2,8 sn). Bu birkaç saniye içinde BAĞLAN'a basılırsa bağlantı listenin gelmesini bekler, tahmini bir karta uygulanmaz.
 
 ---
 

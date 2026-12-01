@@ -318,7 +318,7 @@ def test_wiring():
           "kurum kuralı" in diag and "r.suffix" not in diag)
     workflow = open(os.path.join(ROOT, ".github", "workflows", "tests.yml"), encoding="utf-8").read()
     check("CI bu paketi çalıştırıyor", "python -m tests.test_split_dns" in workflow)
-    check("sürüm 3.10.0", version.APP_VERSION == "3.10.0")
+    check("sürüm en az 3.10.0", version.parse_version(version.APP_VERSION) >= (3, 10, 0))
 
 
 def run_tests():
